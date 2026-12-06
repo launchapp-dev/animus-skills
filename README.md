@@ -219,3 +219,8 @@ Per-project: `rm -rf .animus .mcp.json` (only if `.mcp.json` was Animus-only —
 ## License
 
 MIT. Use it, fork it, ship with it.
+
+
+---
+
+Built and maintained by [Launchapp](https://launchapp.dev), a founder-led AI and software engineering company. We train AI, build with AI, and train teams to use it. Need help with [AI agents and orchestration](https://launchapp.dev/services/ai-agent-development)? [Talk to the founders](https://launchapp.dev/contact).
