@@ -31,20 +31,25 @@ animus queue stats
   `healthy: true`, `healthy: true (paused)`, or `healthy: false` — then
   `runtime_paused`, per-plugin supervisor state (restart counts, cooldown-until), and a
   `budget_enforcement: {enabled, last_sweep_at}` line with a 24h breach
-  rollup.
+  rollup. CLI cost reports can append duplicate breach records. Check
+  `animus cost decisions --since 24h` and compare run IDs and limits
+  before counting distinct incidents.
+- On rc.55 the connected `animus --json daemon agents` and
+  `animus.daemon.agents` return a placeholder empty list. Offline they
+  return an `active_agents` count. Use `animus workflow list` and
+  `animus status` to check activity.
 - `animus daemon observe` is the observability front-door: bare prints a
   data-source matrix plus the last ~20 merged event+log lines.
 
-If the daemon cannot start, run:
+If the daemon cannot start, inspect readiness first.
 
 ```bash
 animus daemon preflight
-animus install   # with a committed animus.toml; else: animus plugin install-defaults --flavor default --yes
 ```
 
-If a role is reported with a `reason`, the plugin is installed but unsuitable,
-and both install commands skip it. Run the `--force` command that preflight
-prints.
+A role with a `reason` may have an incompatible plugin. For example, the
+default queue needs v0.4.0 or later for fenced leases. For authorized
+repairs see [plugin operations](../animus-plugin-operations/SKILL.md).
 
 ## Observe Front-Door
 

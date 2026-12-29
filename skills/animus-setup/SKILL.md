@@ -20,31 +20,31 @@ targeted reads:
 
 ## Setup flow
 
-**Repo already has a committed `animus.toml`?** Then setup is
-`animus install` (resolves the manifest into `.animus/plugins.lock` and
-installs the declared plugins + packs; `--locked` in CI), then continue at
-step 4.
+**Existing manifest.** Review publishers, local paths, pack pins and the
+plugin lock first. On an interactive terminal rc.55 `animus install` and
+`animus add` can trust unknown plugin publishers without prompting and
+allow reserved provider names. See [install integrity](../animus-supply-chain-security/SKILL.md).
+After review, run `animus install` (`--locked` in CI) and continue at step 3.
 
 1. Run `animus init --walkthrough --no-install --no-packs` in the project
    root. It scaffolds `animus.toml`, `.env.example`, a merge-safe
    `.gitignore`, and `.animus/`. (`animus setup` was removed in v0.4.4 — use
    `animus init`.) It also suggests migrating env-var API keys to the
    keychain (`animus secret set <KEY>` — preferred over env vars).
-2. Delete `animus.task`, `animus.requirement` and `animus.review` from
-   `[packs]` in `animus.toml`, then run `animus install`. Those packs
-   reference phases (`requirements`, `implementation`, `ux-research`,
-   `wireframe`, `mockup-review`) and an agent `swe` that the project must
-   define, and the whole config is invalid until it does. If they are already
-   installed on this machine, disable each one here with
-   `animus pack pin --pack-id <id> --disable`, in the order `animus.review`,
-   `animus.requirement`, `animus.task`. Add later plugins with
-   `animus add <spec>` so the manifest + lock stay the record.
-3. Run `animus daemon preflight` and resolve any missing role. When more than
-   one is missing it suggests
-   `animus plugin install-defaults --flavor default --yes`; with an
-   `animus.toml`, run `animus install` instead. A role reported with a
-   `reason` has an installed plugin that is too old: run the printed fix (see
-   Daemon startup).
+2. Review the generated `[packs]` table. `--no-packs` skips walkthrough
+   installation but leaves all four pins for the next `animus install`.
+   For the minimal workflow below, omit `animus.task`, `animus.requirement`
+   and `animus.review` from the new manifest. If the project needs those packs,
+   supply the [missing phases and agent](../animus-pack-authoring/references/operations.md#first-party-packs).
+   If unwanted packs are already installed, disable each for this project
+   with `animus pack pin --pack-id <id> --disable` in the order
+   `animus.review`, `animus.requirement`, `animus.task`. Run `animus install`
+   after reviewing the remaining dependencies.
+3. Run `animus daemon preflight`. Check each failed role's `reason`.
+   If an installed plugin lacks a required capability, follow the
+   [startup guidance](#daemon-startup) and repeat preflight. With a locked
+   project install, use the verified plugin directory described below for
+   both preflight and daemon startup.
 4. Create or verify `.mcp.json` pointing to the `animus` binary.
 5. Create or validate a minimal workflow file.
 6. Start the daemon with conservative defaults.
@@ -57,12 +57,12 @@ full required set, covering every daemon-preflight role; don't mix it into a
 manifest project, because its plugin set differs from the starter manifest.
 
 For team repos, commit `animus.toml` + `.animus/plugins.lock` — the lock is
-the source of truth for everyone (`git clone && animus install`).
+the source of truth for plugin versions. Review changes before installing.
 `animus install --locked` fails when the two name different plugins, so declare
 any extra with `animus add OWNER/REPO@TAG` before committing. Plain
 `animus install` puts binaries in the global `~/.animus/plugins/`; `--locked`
 puts them in the gitignored `<project>/.animus/plugins/`, which daemon plugin
-discovery skips unless you start the daemon with
+discovery skips. Only after verifying the contents of that directory, opt in with
 `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`. `.animus/plugins.yaml` is a
 derived projection of the lock, never the authority.
 
@@ -104,18 +104,17 @@ Expand it only after the daemon, MCP, and subject dispatch loop work.
 
 ## Daemon startup
 
-Start with:
+Check `animus daemon status` before starting. On a running daemon, `start`
+ignores new flags and can clear a manual pause. If stopped and ready to
+dispatch, run the following checks and start the daemon.
 
 ```bash
-animus daemon preflight
-animus daemon start --pool-size 5
+animus daemon preflight && animus daemon start --pool-size 5
 animus daemon health
 ```
 
-`animus daemon start` always detaches (prints pid + log path; idempotent if
-already running). Use `animus daemon run` for a foreground dev/debug daemon
-and `animus daemon restart` to bounce it. The legacy `--autonomous` flag was
-removed — `daemon start` now errors on it (it always detaches).
+Use `animus daemon run` for foreground debugging and `animus daemon restart`
+to apply startup flags. The legacy `--autonomous` flag was removed.
 `--interval-secs` is only a fallback heartbeat now — dispatch itself is
 event-driven.
 
@@ -131,13 +130,13 @@ execution fences (use v0.4.74). `--auto-install` and `install-defaults` skip
 installed plugins, so run the printed fix, e.g.
 `animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force`.
 
-Use `--skip-preflight` only when intentionally debugging without required
-plugins.
+Keep preflight enabled. If runner discovery fails, rc.55 dispatch can select
+an unchecked executable from the project's `.animus/plugins/` directory.
 
 ## Verification
 
 - Run `animus daemon status` or the MCP equivalent.
-- Create a small task subject with `animus subject create --kind task --title "Verify setup"`.
+- Create a small task subject with `animus subject create --kind task --title "Verify setup" --status ready`.
 - Enqueue it with `animus queue enqueue --subject-id task:<id>`. The enqueue nudges
   the daemon, so pickup is immediate — no tick interval to wait for. The
   enqueue (or a cron `schedules:` / event `triggers:` entry) starts dispatch;

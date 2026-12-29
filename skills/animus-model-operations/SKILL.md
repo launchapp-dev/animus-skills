@@ -138,6 +138,10 @@ animus cost top --by model                # cross-run model leaderboard
 animus cost top --by provider
 ```
 
+These reports can append duplicate records for existing budget breaches.
+Rework can put prior attempts under separate workflow IDs. Check the
+[cost guidance](../animus-cost-operations/SKILL.md) before attributing spend.
+
 Grouped views fold unattributed phases into an `unknown` bucket and warn when
 it exceeds 20% of grouped cost. Archived history rows lack per-phase detail:
 `cost workflow --by` is rejected for archived runs.

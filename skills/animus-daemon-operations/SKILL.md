@@ -18,7 +18,8 @@ known failure modes. Use only the relevant section.
 ## Normal lifecycle
 
 1. Resolve the intended project root and inspect existing daemon status before
-   starting another process.
+   starting another process. In rc.55, repeating `daemon start` on a live
+   daemon can clear a manual pause while ignoring new startup flags.
 2. Run preflight and treat missing required plugins, provider authentication,
    invalid workflow config, or an unavailable state directory as readiness
    failures.
@@ -43,6 +44,10 @@ known failure modes. Use only the relevant section.
 - Size concurrency against provider capacity, environment-node supply, and
   downstream rate limits—not CPU count alone. Queued work runs at most five
   workflows at once in 0.7, whatever `pool_size` says.
+- Queue capacity can grow live up to the recorded startup pool size. For a
+  higher limit restart with the desired pool size. Pass any required
+  `--phase-timeout-secs` on every start, restart or foreground run. rc.55
+  ignores the saved timeout and the flag covers the whole runner process.
 - Prefer structured observe/events/log surfaces over repeated ad-hoc polling.
 - A restart can adopt a recoverable remote lease; it does not prove every node
   was deleted. Correlate the run, checkpoint/lease, provider service, and

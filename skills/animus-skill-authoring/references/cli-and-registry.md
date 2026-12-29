@@ -62,11 +62,24 @@ copied to `<project>/.animus/skills/<name>/`, so the skill resolves as a
 no registry entry, lock entry, or integrity snapshot. Commit it like any other
 project file.
 
-In rc.55, `install --name` (and `update`) also writes a prompt-only
-`.animus/skills/<name>/SKILL.md` that shadows the full installed definition, so
-`tool_policy`, `mcp_servers`, `directives`, `env`, and `adapters` are lost. When
-a skill needs those fields, put its YAML in `.animus/config/skill_definitions/`,
-which shadows the markdown copy.
+In rc.55, `install --name` and catalog updates keep the installed snapshot
+but generate `.animus/skills/<name>/SKILL.md` with only the name, description,
+version and system prompt. The project file takes precedence over the snapshot.
+Directives, MCP servers, tool policies and other structured settings can
+therefore disappear from the effective skill even when the install response
+shows them.
+
+Keep the reviewed, complete YAML in `.animus/config/skill_definitions/<name>.yaml`
+when those fields matter. Project YAML wins over project Markdown. After
+installation or update, compare the resolved values with the intended source.
+
+```bash
+animus --json skill info --name code-review | jq '.data | {source, prompt, mcp_servers}'
+```
+
+`source: project` can refer to either project format. Inspect the winning
+definition directly for `tool_policy`, which `skill info` omits. Check
+the phase's applied contributions before relying on restrictions.
 
 ## List skills
 
@@ -122,7 +135,8 @@ animus skill publish --name code-review --version "1.0.0" --source github --regi
 ## Registry commands
 
 Skill registries are local bookkeeping in rc.55. `registry add` stores the URL
-but never contacts it, and `publish` only records the version in this project's
+without contacting it. Even `available: true` does not establish reachability.
+`publish` only records the version in this project's
 `skills-registry.v1.json`, so `search --registry` and `install --name` find only
 skills published from this project. To share a skill, use
 `animus skill install OWNER/REPO[@ref]` or a pack with `[skills]`.

@@ -153,7 +153,10 @@ Two optional per-agent fields worth wiring to Phase 1's risk tolerance:
 routes `animus.agent.request_approval` calls — `ask` escalates to the human
 inbox (`animus agent interactions`), and `permission_mode:` sets the provider
 CLI's approval posture (claude: `default`/`acceptEdits`/`bypassPermissions`/`plan`).
-For "no auto-anything" users, leave both at their defaults.
+For human review, set `default: ask`, exclude shell tools such as `Bash`
+from auto-allow patterns and verify that the provider forwards approvals.
+`request_approval` matches the tool name when supplied. A command glob
+cannot match `Bash`.
 
 ## Phase 6 — phases.yaml
 
@@ -267,8 +270,9 @@ For richer patterns (scan-type, chained creative pipelines, multi-surface deploy
 Workflows (and rich phase entries) can declare a `budget:` block
 (`max_tokens` / `max_cost_usd`, `on_exceed: pause|fail|warn`) — the daemon
 now enforces these caps on its housekeeping sweep. Worth adding to expensive
-workflows like `implement` on aggressive cadences; breaches surface in
-`animus daemon health` and `animus status`.
+workflows like `implement` on aggressive cadences. Use integers without
+underscores for token limits. Rework and resume can affect enforcement.
+See [cost operations](../../animus-cost-operations/SKILL.md) before resuming.
 
 ## Phase 8 — schedules.yaml
 
@@ -398,11 +402,12 @@ Don't declare done until you've watched a real task complete.
 
 ```bash
 # 1. Validate config (validate exits 0 even when invalid, so gate on the payload)
-animus --json workflow config validate | jq -e '.data.valid'
+animus --json workflow config validate | jq -e '.data.valid == true' || exit 1
 animus workflow definitions list
 animus daemon preflight
 
-# 2. Start the daemon (always detaches; prints pid + log path; idempotent)
+# 2. Start only if stopped. Repeating start can clear a manual pause.
+animus daemon status
 animus daemon start --pool-size 3
 animus daemon health
 

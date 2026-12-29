@@ -74,7 +74,11 @@ Workflow/phase budgets are coarse circuit breakers observed by daemon cost
 aggregation, not hard per-request token or currency caps. A daemon sweep,
 provider usage metadata, and a working journal are required for enforcement;
 there can be lag and unobserved spend. Keep provider-side limits and bounded
-attempts as primary controls.
+attempts as primary controls. Write integer caps as `max_tokens: 1000000`
+without underscores. Rework can move prior spend to a separate workflow row.
+An unchanged cap can stay silent after advancing or pause again when the
+phase that recorded the breach runs again. See the
+[cost runbook](../../animus-cost-operations/SKILL.md) before resuming.
 
 Portal Team Studio currently writes workflow `budget: null` and empty
 descriptions on full publication, so a later Studio save can erase values

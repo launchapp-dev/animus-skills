@@ -52,9 +52,10 @@ external fact / operator request
 ```
 
 The daemon is queue-driven. A Ready subject is not automatically discovered
-and run. Autonomous ingress should enqueue explicitly; schedules enqueue at
-their due time. Queue dispatch is capped at min(`pool_size`, 5) concurrent queued
-workflows; 5 is a fixed kernel limit in 0.7. Leases are generation-fenced so
+and run. Enqueue subjects explicitly. Due schedules and triggers can start
+runners directly and share the pool. Queue dispatch uses at most five
+concurrent leases, subject to the live and recorded startup pool limits.
+Leases are generation-fenced so
 stale or colliding repository generations do not enter execution.
 
 One authoritative workflow ID is reserved through dispatch. The execution

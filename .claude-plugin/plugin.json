@@ -1,6 +1,6 @@
 {
   "name": "animus-skills",
-  "version": "3.3.1",
+  "version": "3.3.2",
   "description": "Skills for using Animus — an autonomous agent orchestrator for software development workflows",
   "author": { "name": "launchapp.dev" },
   "homepage": "https://github.com/launchapp-dev/animus-skills",

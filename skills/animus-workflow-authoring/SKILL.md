@@ -122,7 +122,7 @@ fails before its first phase.
 For a local CLI source:
 
 ```bash
-animus --json workflow config validate | jq -e '.data.valid'   # exits 0 even when invalid
+animus --json workflow config validate | jq -e '.data.valid == true' || exit 1
 animus workflow config compile
 animus --json workflow config get      # confirm no field was dropped
 animus workflow definitions list
@@ -147,7 +147,10 @@ support or node readiness.
 Use `animus workflow prompt render` where the installed CLI exposes it. A
 successful parse proves shape, not runner enforcement. Treat warnings as
 evidence to investigate, not as a definitive capability report: the CLI
-validator and the independently released runner can disagree.
+validator and the independently released runner can disagree. Runner
+0.4.74 runs phase evals on advancing outcomes despite the rc.55 warning.
+Use `daemon.phase_routing.per_phase.<phase>` for model routing and verify
+that the loaded mapping contains each intended phase.
 
 Before a Portal write, check the
 [placement round-trip limits](references/top-level-and-routing.md#portal-placement-authoring).

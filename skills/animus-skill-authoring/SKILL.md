@@ -50,7 +50,13 @@ skills:
 - **Workflow phases** — `phases.<id>.skills` and `agents.<id>.skills` resolve daemon-side at dispatch (union, phase entries first). The daemon stages resolved definitions in a per-run directory and passes `ANIMUS_PHASE_SKILLS_DIR`. Broker preparation can sync that directory through `skills_sync_dir` metadata; whole-run remote sessions in runner 0.4.74 sync staged files before `exec_session`. Verify requested/applied/missing records instead of assuming a local installation reached the node. The former JSON environment payload was removed because large values could prevent process spawn. A missing skill name records a warning plus `missing` metadata rather than failing autonomous dispatch. Typo'd explicit `skills:` names also warn at `animus workflow config validate` / `compile` time (`validate` exits 0 either way; read `data.warnings`).
 - **Ad-hoc runs** — `animus agent run --skill <name>` and `animus chat send --skill <name>` apply the FULL skill: prompt prefix/suffix/directives wrap the prompt, `prompt.system` rides the session system prompt, `extra_args` / `env` / `codex_config_overrides` graft onto the launch, and the skill's `model` / `timeout_secs` apply when not explicitly given. An unknown `--skill` name is an error here. Precedence: explicit CLI flags / context-json > skill > defaults; a caller-supplied `--runtime-contract-json` disables skill application entirely.
 
-Source precedence on both paths: project > user > installed > agent-host (prompt-text-only).
+Source precedence on both paths is project > user > installed > agent-host
+(prompt text only). In rc.55, `skill install --name` can write a project
+`SKILL.md` that shadows the full installed definition. For structured
+directives, MCP servers or tool policies, keep the reviewed YAML in
+`.animus/config/skill_definitions/` and verify the resolved source with
+`animus --json skill info --name <name>`. See the
+[registry reference](references/cli-and-registry.md#install-a-skill) for checks.
 
 Hosted Portal agents resolve the deployed registry, not the operator's local
 skill checkout. Check `skill_list`/`skill_info` and installed origins; a pinned

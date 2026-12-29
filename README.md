@@ -19,7 +19,7 @@ the rest of the bundle; runner/plugin and Portal source baselines are recorded
 in their references. Match your installed CLI (`animus --version`) and relevant
 companions to the guidance:
 
-v3.3.1 checks 28 of the 31 skills against **CLI v0.7.0-rc.55** (runner 0.4.74,
+v3.3.2 targets **CLI v0.7.0-rc.55** for 28 of the 31 skills (runner 0.4.74,
 queue 0.4.0, Railway 0.4.33). The hosted Portal was not re-audited:
 `animus-portal-operations` stays at rc.52, and `document-author` and
 `transcript-cleanup` stay at rc.50. On a 0.6.x CLI, use the v3.1.0 release.
@@ -30,6 +30,7 @@ installed names and source revision after a skill-seed release. See the v3.3.0
 
 | animus-skills release | Targets animus-cli | Get it |
 |---|---|---|
+| [`v3.3.2`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.3.2) | **v0.7.0-rc.55** for 28 skills. Corrects budget, daemon, setup, plugin trust and workflow guidance across 21 skills. | `git clone --branch v3.3.2 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.3.1`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.3.1) | **v0.7.0-rc.55** for 28 skills (runner 0.4.74, queue 0.4.0, Railway 0.4.33); hosted Portal skill stays at rc.52. Full audit against the CLI; corrected examples, flags and security guidance. | `git clone --branch v3.3.1 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.3.0`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.3.0) | **v0.7.0-rc.52** for 14 remote-node/Portal skills (runner 0.4.74, Railway 0.4.33); **v0.7.0-rc.50** for the rest. Node lifecycle and environment management references. | `git clone --branch v3.3.0 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.2.0`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.2.0) | **v0.7.0-rc.50** plus current animus-launchapp behavior. Portable Agent Skills metadata, Codex `agents/openai.yaml` sidecars, `document-author` skill. | `git clone --branch v3.2.0 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
@@ -191,7 +192,15 @@ After setup you have:
 - **Scoped runtime state** in `~/.animus/<repo-scope>/` — runs, artifacts, compiled config — never pollutes your repo
 - **A web UI** (`animus web`) backed by installed transport/UI plugins for queue inspection, run replay, and live event streaming
 
-Workflows are battle-tested across 150+ autonomous PRs (see `animus-workflow-patterns`). Current projects either author workflows in `.animus/workflows*.yaml`, initialize from a template, or install/pin workflow packs such as `animus.task`, `animus.review`, and `animus.requirement`.
+Workflows are battle-tested across 150+ autonomous PRs (see `animus-workflow-patterns`).
+Author workflows in `.animus/workflows.yaml` or `.animus/workflows/*.yaml`.
+On rc.55, `init --walkthrough --no-packs` still writes the four recommended
+pack pins to `animus.toml`. Before installing, review publishers and pins.
+Interactive installs can trust new publishers without asking. If you keep
+the three workflow packs, supply the
+[required agent and phases](skills/animus-pack-authoring/references/operations.md#first-party-packs).
+Check the effective configuration with
+`animus --json workflow config validate | jq -e '.data.valid == true'`.
 
 ## Troubleshooting
 
@@ -201,7 +210,11 @@ Workflows are battle-tested across 150+ autonomous PRs (see `animus-workflow-pat
 
 **MCP tools missing in Claude / Codex?** Restart your agent so it picks up the new `.mcp.json`. Verify with `animus mcp serve --help` to confirm the binary is on `PATH`.
 
-**Daemon won't start?** Run `animus doctor` and `animus daemon preflight`. In a project with a committed `animus.toml`, fix missing plugins with `animus install`; without a manifest, `animus plugin install-defaults --include-subjects`. For everything else, `/animus-troubleshooting`.
+**Daemon won't start?** Run `animus doctor` and `animus daemon preflight`.
+The default queue plugin needs v0.4.0 or later on rc.55. An existing
+v0.3.3 installation needs an explicit upgrade. See the
+[daemon runbook](skills/animus-daemon-operations/references/daemon-runbook.md#preflight)
+for missing roles and incompatible plugins.
 
 **Agent says "Cannot be launched inside another Claude Code session"?** The daemon inherits `CLAUDECODE=1` from a parent Claude Code shell. Start it from a clean terminal, or prefix with `env -u CLAUDECODE animus daemon start`.
 

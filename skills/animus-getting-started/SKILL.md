@@ -52,12 +52,21 @@ animus --version
 
 ## Joining an existing Animus project?
 
-If the repo already has a committed `animus.toml`, setup is two commands —
-skip the plugin sections below:
+For a repository with an existing `animus.toml`, set `REPO_URL` to its clone
+URL. Review publishers, local paths, pack pins and the plugin lock before
+installation. On a terminal, rc.55 can trust a
+new plugin publisher and allow reserved provider names without asking.
+See [install integrity](../animus-supply-chain-security/SKILL.md).
 
 ```bash
-git clone <repo> && cd <repo>
-animus install        # resolves animus.toml → .animus/plugins.lock, installs plugins + packs
+git clone "$REPO_URL" project && cd project
+```
+
+After reviewing the files in the cloned project, run `animus install` to
+install its plugins and packs, then verify readiness.
+
+```bash
+animus daemon preflight
 ```
 
 `animus install --locked` (CI/Docker) reproduces the committed lock exactly
@@ -95,14 +104,14 @@ interpolation in workflow YAML also checks the keychain).
 
 For team repos, declare the plugin/pack set in a committed `animus.toml`
 (scaffolded by `animus init`; edited via `animus add` / `animus remove`) and
-commit `.animus/plugins.lock` — teammates then just run `animus install`.
+commit `.animus/plugins.lock` — teammates review both files before running `animus install`.
 The lock is the source of truth; `.animus/plugins.yaml` is a derived
 projection (never hand-edit or rely on it). Plain `animus install` and
 `animus add` put binaries in the global `~/.animus/plugins/`; only
 `animus install --locked` (with a project lock) and
 `animus plugin install --project` write the gitignored
 `<project>/.animus/plugins/`. Daemon plugin discovery skips that directory, so
-to use project binaries start the daemon with
+to use verified project binaries start the daemon with
 `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
 
 ## Initialize a Project
@@ -110,7 +119,8 @@ to use project binaries start the daemon with
 ```bash
 cd /path/to/your/project
 animus init --walkthrough --no-install --no-packs
-# delete animus.task, animus.requirement and animus.review from [packs] in animus.toml
+# For a minimal new project, omit animus.task, animus.requirement and
+# animus.review from [packs] in animus.toml before continuing.
 animus install
 ```
 
@@ -120,12 +130,12 @@ env vars to the keychain (`animus secret set <KEY>`; never stored silently).
 step with `animus.toml`; without it the walkthrough runs
 `plugin install-defaults`, whose set differs from the starter manifest.
 
-**The recommended packs need project definitions.** `animus.task`,
-`animus.requirement` and `animus.review` reference phases `requirements`,
-`implementation`, `ux-research`, `wireframe` and `mockup-review` plus an agent
-`swe`. Until your workflow YAML defines all of them, the whole config is
-invalid. `--no-packs` skips installing them now, but `init` still lists them in
-`animus.toml`, so remove those three lines before `animus install`. If they are
+**The recommended packs need project definitions.** `animus.task` v0.1.1
+expects five phases, `animus.review` v0.1.0 needs the `swe` agent and
+`animus.requirement` v0.1.0 depends on `animus.task`. To keep them, use
+the [pack support example](../animus-pack-authoring/references/operations.md#first-party-packs).
+`--no-packs` skips the walkthrough installation but leaves all four
+manifest entries for the next `animus install`. If unwanted packs are
 already installed (packs are machine-wide), disable them for this project:
 
 ```bash
@@ -219,13 +229,15 @@ animus daemon stop
 ```
 
 `animus daemon start` always detaches: it backgrounds the daemon, prints the
-pid and log path, and is idempotent if a daemon is already running. Use
+pid and log path. Check `animus daemon status` first. On a running daemon,
+`start` ignores new flags and can clear a manual pause. Use
 `animus daemon run` for a foreground dev/debug daemon (Ctrl-C to stop). The
 old `--autonomous` flag was removed — `daemon start` now errors on it; the
 daemon always starts detached.
 
 Startup runs plugin preflight by default. Use `--auto-install` for one-shot dev
-setup or `--skip-preflight` only for intentional local debugging.
+setup. Keep preflight enabled. When discovery fails, dispatch can fall back
+to an unchecked project-local runner.
 
 Agents can ask questions or request approvals mid-run (human-in-the-loop);
 pending items land in the `animus agent interactions` inbox

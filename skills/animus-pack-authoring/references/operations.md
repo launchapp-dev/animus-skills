@@ -5,7 +5,8 @@ Use this reference when installing, inspecting, pinning, or operating packs.
 ## Cron schedules
 
 Put `schedules:` in a YAML file under `workflows.root`. In rc.55 a file
-referenced by `[schedules] file` is validated but not merged.
+referenced by `[schedules] file` is checked for existence. Its contents do
+not reach the compiled configuration.
 
 ```yaml
 schedules:
@@ -30,7 +31,8 @@ Animus no longer ships bundled packs in the binary. Pinning a pack to the `bundl
 ### Install a pack
 
 Projects with a committed `animus.toml` (v0.6.9+) declare packs in `[packs]`
-and install them with the manifest flow — this is the canonical team path:
+and install them with the manifest flow. Review the full manifest first.
+Interactive installs can trust unfamiliar plugin publishers without prompting.
 
 ```bash
 animus add my-org/my-pack@v1.2.0 --pack   # add to animus.toml + install
@@ -141,11 +143,14 @@ install them individually with `animus pack install`.
 | `animus.requirement` | draft, refine, plan, execute | Requirement planning and materialization |
 | `animus.core-skills` | (skills only) | Default skill catalog (implementation, code-review, debugging, ...) |
 
-**In rc.55 the workflow packs are not self-contained.** Animus no longer ships
-built-in agents or phases, so with these packs active the workflow config is
-invalid (`references unknown phase 'implementation'`, `references unknown agent
-'swe'`) until the project defines what they expect. Edit this starter, save it
-as `.animus/workflows/pack-support.yaml`, then check `data.valid`:
+**In rc.55 the workflow packs need project definitions.** The walkthrough's
+`--no-packs` leaves all four pins in `animus.toml`. Review them before the
+next install, including `--locked`. The task pack expects the five phases
+below, the review pack needs `swe`, and the requirement pack depends on the
+task pack.
+
+Merge missing definitions into `.animus/workflows/pack-support.yaml`,
+keeping any project-specific definitions. Then check `data.valid`.
 
 ```yaml
 agents:

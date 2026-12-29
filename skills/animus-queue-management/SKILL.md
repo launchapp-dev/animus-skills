@@ -50,7 +50,8 @@ any → dropped (via animus queue drop)
 animus queue list
 ```
 
-Shows each entry's `subject_id`, status, and selected metadata.
+Shows each entry's `subject_id`, status, and selected metadata. The rc.55
+empty-queue hint uses removed flags. Use `animus queue enqueue --subject-id task:TASK-001`.
 
 ### Queue Stats
 ```bash
@@ -161,7 +162,8 @@ animus queue reorder --subject-id task:TASK-003 --subject-id task:TASK-001 --sub
 Repeat `--subject-id` in the exact order you want the daemon to consider. Named
 entries move to the front; only pending and held entries can move. In rc.55
 `reorder` needs the qualified id exactly as `queue list` prints it: a bare id is
-ignored and the command still exits 0.
+ignored and the command still exits 0. Run `animus queue list` again and
+compare the order with the request, including any IDs that were skipped.
 
 ## MCP Tools
 
@@ -226,4 +228,7 @@ finishes; the same key with different content is an error. Pair it with an absol
 `--at`: an offset like `30m` resolves to a new time on each call and conflicts.
 
 ### Queue Capacity
-Queue dispatch is capped at min(`pool_size`, 5) concurrent queued workflows; 5 is a fixed kernel limit in 0.7, so a larger `pool_size` does not raise it. The rest stay pending until capacity frees up.
+Queue dispatch supports at most five concurrent queue leases in rc.55.
+A smaller pool can reduce that limit. Increasing the pool above its recorded
+startup size requires a daemon restart to affect queue dispatch. Remaining
+entries stay pending until capacity frees up.

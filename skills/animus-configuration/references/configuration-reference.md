@@ -15,8 +15,10 @@ dependency as a version string, `{ git, tag }`, or `{ path }`.
 `animus install` resolves it into `.animus/plugins.lock` and installs the
 set; `animus install --locked` (CI/Docker) reproduces the committed lock
 exactly and fails on manifest↔lock drift; `animus add <spec>` /
-`animus remove <name>` mutate the manifest and install/uninstall. Team
-onboarding is `git clone && animus install`.
+`animus remove <name>` change the manifest and installed set. Review
+publishers, paths and pins first. On a terminal rc.55 manifest
+installs can auto-trust new publishers and allow reserved provider names.
+`init --walkthrough --no-packs` still writes the recommended pack pins for later installs.
 
 `animus init` also scaffolds `.env.example` and a merge-safe project
 `.gitignore`. `animus install` syncs `.env` into the device-encrypted secret
@@ -58,18 +60,22 @@ Hand-authored workflow sources. Typical uses:
 Use:
 
 ```bash
-animus workflow config get
-animus workflow config validate
+animus --json workflow config get
+animus --json workflow config validate | jq -e '.data.valid == true' || exit 1
 animus workflow config compile
 ```
 
-`validate` exits 0 even when the config is invalid, so gate on the payload:
-`animus --json workflow config validate | jq -e '.data.valid'`. Every config
+The CLI can exit 0 with `ok: true` and `data.valid: false`. Use the `jq`
+result above to gate subsequent steps. Every config
 needs a non-empty top-level `tools_allowlist`, and every command-phase
 `program` must be in it.
 
-`validate` / `compile` also report declared-but-unenforced fields and
-unresolvable explicit `skills:` names in a `warnings` array.
+`validate` / `compile` can warn about unresolved skills and unsupported
+fields. The rc.55 warning about inactive evals is stale for runner 0.4.74,
+which executes configured checks on advancing phase outcomes. For daemon
+model routing use `daemon.phase_routing.per_phase.<phase>`. Direct keys
+under `phase_routing` can silently disappear.
+
 `validate --file <PATH|->` checks a *compiled* config document without touching
 live state. Don't point it at `.animus/workflows.yaml`: it doesn't read the
 authoring keys `agents:` / `phases:` and ignores unknown keys.
@@ -227,7 +233,6 @@ Update runtime settings (written to `daemon/pm-config.json`):
 ```bash
 animus daemon config --pool-size 3
 animus daemon config --max-tasks-per-tick 2 --stale-threshold-hours 12
-animus daemon config --phase-timeout-secs 3600
 animus daemon config --max-daily-usd 50 --silent-threshold-mins 20
 ```
 
@@ -238,9 +243,16 @@ without output before it is flagged (`0` disables it). There is no
 
 MCP: `animus.daemon.config-set`
 
-The running daemon re-reads these keys once per scheduler tick, so changes
-apply **without a restart** (exception: a changed `phase_timeout_secs` only
-reaches the live process manager after a restart).
+Most settings reload on the next scheduler tick. Two exceptions matter in rc.55.
+
+- Queue dispatch uses the smaller of the live pool size and the recorded
+  startup size when both exist. A decrease and a return to that limit work
+  live. Restart to exceed the recorded limit. Five concurrent queue leases
+  remain the maximum.
+- `daemon config --phase-timeout-secs` stores a value, but startup overwrites
+  it when the flag is omitted. Pass `--phase-timeout-secs 3600` explicitly
+  on each `daemon start`, `restart` or `run` that needs this limit. The
+  process manager times the entire workflow runner process.
 
 Removed knobs: the daemon git/merge policy (`auto_merge`, `auto_pr`,
 `auto_commit_before_merge`, `auto_prune_worktrees`) and the no-op
@@ -260,9 +272,10 @@ animus daemon run                      # foreground dev/debug; --once = single t
 animus daemon restart                  # graceful stop, then detached start
 ```
 
-`--autonomous` was removed — `daemon start` now errors on it as an unknown
-argument; detached is the only `daemon start` behavior. Starting while
-already running is idempotent.
+`daemon start` always detaches and rejects the removed `--autonomous` flag.
+On a running daemon,
+`start` ignores new flags and can clear a manual pause. Use `daemon status`
+for inspection and `daemon restart` to apply changed startup flags.
 
 ### Scheduler wake model
 

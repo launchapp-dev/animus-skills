@@ -235,6 +235,10 @@ mcp_namespaces = ["jira", "my-org.my-pack"]   # every tool_namespace AND the pac
 required = ["JIRA_BASE_URL", "JIRA_API_TOKEN"]   # every required_env
 ```
 
-In rc.55 these descriptors (and `[schedules] file`) are validated but not
-merged into the running config, so agents cannot use a server declared only
-here. Confirm what loaded with `animus --json workflow config get`.
+rc.55 validates MCP descriptors and checks the referenced schedule file
+exists. Neither file populates runtime configuration. Put `mcp_servers:` and
+`schedules:` under the pack's workflow YAML root and inspect the result.
+
+```bash
+animus --json workflow config get | jq '.data.workflow_config | {mcp_servers, schedules}'
+```

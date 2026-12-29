@@ -60,19 +60,21 @@ animus git repo list                        # "current" plus any legacy registry
 animus git worktree list --repo current     # repository worktrees
 ```
 
-`git worktree prune` removes managed worktrees of done/cancelled tasks, but it
-reads task status from the legacy in-tree task store only. When tasks live in a
-`subject_backend` plugin (the normal 0.7 setup) it finds no candidates. Always
-dry-run first:
+In rc.55, `animus git worktree prune` checks the built-in task store for
+done or cancelled tasks. A worktree linked only to a plugin-backed subject
+can be missing from the candidate list. The dry run shows candidates and
+their count. It omits reasons for skipped worktrees.
 
 ```bash
 animus git worktree prune --repo current --dry-run
 ```
 
-If it lists none, clean up by hand: confirm that the subject is finished with
-`animus subject get`, check `git -C <path> status`, then run
-`git worktree remove <path>`. If it lists candidates, prune with an approval
-(see below):
+For a missing candidate, match the branch and path with `git worktree list`
+and check `animus subject get --kind task --id TASK-001`. Verify no run still
+uses it, check `git -C <path> status` and preserve any unpublished work.
+Only for authorized cleanup of a finished task with a clean worktree, use
+`git worktree remove <path>`. For listed candidates, review each path and
+obtain the prune approval described below.
 
 ```bash
 animus git worktree prune --repo current --confirmation-id <id>

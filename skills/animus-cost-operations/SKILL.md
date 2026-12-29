@@ -16,6 +16,12 @@ scoped fleet log `~/.animus/<repo-scope>/decisions.jsonl`.
 
 ## CLI Commands
 
+In rc.55, `animus cost summary`, `cost workflow`, `cost top` and `cost trends`
+refresh costs and can append another fleet record for each existing breach.
+For a read-only breach check use `animus cost decisions --since 24h`.
+Repeated records can inflate the 24-hour count without additional pauses
+or notifications.
+
 ```bash
 animus cost summary                       # aggregate spend, default --since 24h
 animus cost summary --since 7d --top 10   # window: 30m/12h/7d/2w; top-spender cap (default 5)
@@ -103,41 +109,44 @@ tracked but excluded), `max_cost_usd` (cents precision), `on_exceed:
 pause|fail|warn` (default `pause`). At least one cap is required; both
 must be > 0.
 
-**Enforcement model:** the daemon enforces caps on its housekeeping sweep,
-once per heartbeat (`interval_secs`, default 5s) — not mid-phase
-token-by-token. A phase in flight can overshoot the cap by up to one sweep
-before the action lands. Enforcement requires a running daemon; without
-one, caps are only recorded when an `animus cost` command runs (never
-paused). Each newly crossed cap is acted on exactly once: `pause` pauses
-the workflow, `fail` fails the current phase terminally, `warn` records and
-notifies only.
+The daemon checks reported usage on its housekeeping sweep (default heartbeat
+5 seconds). Usage reporting can lag, so a cap cannot guarantee a hard ceiling.
+On a new breach, `pause` pauses the workflow, `fail` fails the phase terminally,
+and `warn` records the breach and notifies. Without a daemon, cost reports can
+record breaches but cannot pause work.
 
-**Limits you must plan around (rc.55).** These caps are not a hard spend
-ceiling:
+### Resuming and reworking phases in rc.55
 
-- **Resuming with the cap unchanged leaves the run uncapped.** A cap acts once
-  per run. After a `pause`, raise the cap (or change `on_exceed`) before you
-  resume; otherwise that cap never stops the run again.
-- **Rework spend is undercounted.** Only the latest attempt of each phase is
-  counted, in the workflow total and therefore in the fleet daily cap and
-  `animus cost` reports too. Bound loops with a low `retry.max_attempts` on the
-  phase being reworked (default 3; the step-level `max_rework_attempts` has no
-  effect), and use the provider's own spend limit when a hard ceiling matters.
-
-While a run is over its cap, each `animus cost summary`, `workflow`, `top` or
-`trends` call appends another breach record, which inflates `cost decisions` and
-the 24h breach count.
+- **An unchanged workflow cap can stay silent or pause again.** The daemon
+  checks the decision logs linked by current phase checkpoints. Advancing
+  normally keeps the earlier breach visible and suppresses another pause for
+  that cap. Rerunning the phase that recorded it can replace its checkpoint
+  with a new run ID. If the marker is no longer visible and measured spend
+  exceeds the cap, the daemon can pause again. Phase caps reset per attempt.
+- **Rework can split one workflow's spend across several rows.** Only the
+  current attempt counts toward that workflow's cap. Runner 0.4.74 uses
+  `wf-` run IDs. The scanner can count an earlier attempt under a separate
+  workflow ID, so aggregate and fleet daily totals can include both attempts.
+  Unmapped attempts without that prefix can disappear from totals entirely.
+  Reconcile attempt logs with provider usage before increasing a budget.
+- Bound rework with `phases.<target>.retry.max_attempts` (default 3).
+  The step-level `max_rework_attempts` has no effect. Use provider-side
+  limits when a hard ceiling matters.
 
 ## Fleet daily cap (`animus daemon config --max-daily-usd`)
 
-Above per-workflow/per-phase `budget:` caps sits an optional fleet-wide
-daily cap set with `animus daemon config --max-daily-usd <USD>`
-(hot-reloaded by the running daemon). It is a **rolling-24h** ceiling on
-total fleet spend: when crossed, the daemon latches `dispatch_paused` and
-stops dispatching new work; it auto-resumes once the rolling-24h spend
-falls back under the cap. While latched, `animus daemon health` flips Healthy →
-Degraded and reports `dispatch_paused` / `daily_cap_exceeded` (v0.7+), with
-detail under `budget_enforcement.daily_cap`; `healthy` stays `true`.
+Set an optional fleet limit with `animus daemon config --max-daily-usd <USD>`.
+The daemon reloads it live and checks estimated spend over the last 24 hours.
+When the limit is exceeded, `dispatch_paused` stops new dispatches. Existing
+runs can keep spending. Dispatch resumes when the estimate drops below the
+limit. While paused, `animus daemon health` reports Degraded and can still
+show `healthy: true`. Check `dispatch_paused`, `daily_cap_exceeded` and
+`budget_enforcement.daily_cap`.
+
+The daily estimate uses workflow totals for recently active or completed
+runs. It can include older spend from long-running workflows. Completed
+history retains at most 200 rows, so high-volume projects can lose older
+entries inside the window. Check provider usage for billing decisions.
 
 The cap can also be set in workflow YAML as
 `daemon.budget.max_cost_usd_per_day`. The `daemon config` value wins, and
@@ -145,7 +154,7 @@ The cap can also be set in workflow YAML as
 
 ## Breach visibility
 
-A breach writes to the run's `decisions.jsonl` and the scoped fleet log
+Daemon enforcement writes to the run's `decisions.jsonl` and the scoped fleet log
 (schema `animus.budget-exceeded.v1`), and emits one `workflow-budget-breach`
 notifier event per breach (subscribe via `notification_config`
 `subscriptions[].event_types`).
@@ -181,24 +190,40 @@ skips the enforcement leg: no rescan, no auto-pause/fail, no
 The sweep still records `{enabled: false, last_sweep_at}` so `daemon health` / `status` show the
 leg as disabled.
 
-## Runbook: cap → breach → diagnose → resume
+## Diagnose and resume a budget pause
+
+Use the paused workflow's run ID and its subject ID. For a new run, declare
+the budget in workflow YAML before launching. For an existing pause, start
+with the recorded breach.
 
 ```bash
-# 1. Declare a cap in .animus/workflows/*.yaml (budget: block above), then run
-animus workflow run --subject-id task:TASK-042
-
-# 2. Detect: status shows the Budget section; the task explains itself
+# Check enforcement, the subject and the breach log.
 animus status
 animus subject get --kind task --id TASK-042   # blocked_reason carries the breach
 animus cost decisions --since 24h              # the breach record
 
-# 3. Diagnose what drove the spend
+# Compare the workflow's current attempts with prior logs and provider usage.
+# Each report can append another fleet breach record.
 animus cost workflow wf-... --by phase
 animus cost workflow wf-... --by model
 
-# 4. Raise the cap in YAML FIRST, then resume (an unchanged cap never fires again)
-animus workflow resume --id wf-...
+# If more spend is approved, set a new limit above current usage in YAML.
+# Verify the effective limit and the fleet budget before resuming.
+animus --json workflow config validate | jq -e '.data.valid == true' || exit 1
+animus --json workflow config get | jq '.data.workflow_config.workflows[] | {id, budget, phases}'
+animus daemon health
 ```
+
+After checking the loaded limits and confirming further spend is authorized,
+resume the paused workflow and watch for another pause.
+
+```bash
+animus workflow resume --id wf-...
+animus status
+```
+
+Changing the limit re-arms enforcement for that declaration. If the new
+limit is already exceeded, another pause is possible on the next sweep.
 
 ## MCP
 

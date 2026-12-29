@@ -7,7 +7,7 @@ animus doctor
 animus daemon preflight
 animus daemon observe --since 15m
 animus status --failures 5
-animus --json workflow config validate | jq -e '.data.valid'   # exits 0 even when invalid
+animus --json workflow config validate | jq -e '.data.valid == true'   # check the payload even on CLI exit 0
 ```
 
 `animus daemon observe` is the observability front-door: bare it prints a
@@ -17,11 +17,12 @@ events + logs chronologically; `--follow` tails the live stream;
 
 ## Typed Exit Codes in Scripts
 
-All commands exit with typed codes: `2` invalid input, `3` not found, `4`
+Common failure codes include `2` invalid input, `3` not found, `4`
 conflict, `5` unavailable (daemon down / missing plugin / network), `1`
 internal. `animus daemon preflight` exits `2` when a required role is missing
 or unsuitable and `1` on transient discovery failure. `animus doctor` exits `5`
-while any check still fails.
+while any check still fails. In rc.55, config validation can exit 0 with
+`data.valid: false`. Check the JSON result before proceeding.
 
 ## Daemon Won't Start
 
@@ -35,17 +36,16 @@ workflow YAML in the runtime load path), `workflow_runner`, and `queue`.
 The error prints the exact `animus plugin install ...` fix per role, plus
 one composed fix when several roles are missing.
 
-```bash
-animus daemon preflight
-animus install                        # manifest project: install the declared set globally
-animus plugin install-defaults        # no-manifest fallback: flavor's required set (all roles)
-animus daemon start
-```
+Run `animus daemon preflight`. For an authorized repair of missing plugins,
+review the manifest publishers, paths and pins before `animus install`.
+Without a manifest, use `animus plugin install-defaults`. Rerun preflight
+after the repair and check that all five roles pass.
 
 For web UI support: `animus plugin install-defaults --include-transports`.
 To auto-remediate on a dev machine: `animus daemon start --auto-install`.
-Use `--skip-preflight` only when intentionally debugging without plugins —
-the daemon will still fail at the first missing plugin RPC.
+In rc.55 interactive manifest installs can trust new plugin publishers without
+asking. Keep preflight enabled. If discovery fails, dispatch can select an
+unchecked project-local runner, even if the global runner worked at startup.
 
 If a role is reported with a `reason`, the plugin is installed but unsuitable:
 the 0.7 daemon needs a queue with fenced leases and a runner with execution
@@ -58,7 +58,8 @@ animus plugin install launchapp-dev/animus-workflow-runner-default@v0.4.74 --for
 ```
 
 If plugins exist only in `<project>/.animus/plugins/` (where `animus install
---locked` puts them), daemon discovery skips them. Start it with
+--locked` puts them), daemon discovery skips them. Verify the directory
+contents before starting with
 `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins" animus daemon start`.
 
 Preflight may also emit a non-fatal WARNING when the installed
@@ -140,9 +141,10 @@ animus daemon config --pool-size 5 --max-tasks-per-tick 3
 animus daemon health
 ```
 
-`max_tasks_per_tick` and a lower `pool_size` apply on the next tick. After
-raising `pool_size`, run `animus daemon restart`: the running daemon keeps the
-smaller queue limit it started with.
+`max_tasks_per_tick` and a lower `pool_size` apply on the next tick. The
+queue can grow again up to the recorded startup pool size. To exceed that
+value restart with the intended pool size and any required runner timeout.
+The five concurrent queue leases remain a separate limit.
 
 ### Provider plugin problems
 
@@ -243,10 +245,14 @@ animus status                    # Budget section: active breaches + worst offen
 animus cost decisions --since 24h
 ```
 
-Raise the `budget:` cap in workflow YAML (or change `on_exceed`) **before**
-`animus workflow resume --id <WF-ID>`. A cap acts once per run, so resuming with
-the cap unchanged lets the run spend without that limit. Enforcement is per housekeeping sweep,
-so an in-flight phase can overshoot by up to one sweep.
+Check actual spend before resuming. Advancing can leave the old workflow
+breach visible and suppress another pause. Retrying the phase that logged
+it can replace the checkpoint and let the same cap pause the run again.
+Earlier attempts may appear as separate workflows in fleet totals. Cost
+reports can also duplicate breach records. Use the
+[cost runbook](../../animus-cost-operations/SKILL.md) to reconcile usage,
+verify any approved budget change and resume with `animus workflow resume --id <WF-ID>`.
+
 `ANIMUS_DAEMON_DISABLE_BUDGET_ENFORCEMENT=1` (daemon restart) disables the
 sweep entirely, including the fleet daily cap's dispatch pause.
 
@@ -440,7 +446,7 @@ instead of self-replacing (v0.6.11).
     ├── workflows/
     ├── skills/
     ├── plugin-scope.yaml      # scope mode + active_flavor
-    ├── plugins/               # `animus install --locked` binaries (gitignored); not loaded by the daemon
+    ├── plugins/               # `animus install --locked` binaries (gitignored), skipped by normal discovery
     ├── plugins.lock           # committed — SOURCE OF TRUTH for the plugin set
     ├── plugins.yaml           # derived projection of the lock (regenerated; never hand-edit)
     └── .gitignore             # written by init/project installs; covers plugins/
@@ -561,13 +567,15 @@ keeps the prior config and broadcasts `config_reload_failed`. If the
 filesystem watcher misses an edit:
 
 ```bash
-animus --json workflow config validate | jq -e '.data.valid'
+animus --json workflow config validate | jq -e '.data.valid == true' || exit 1
 animus workflow config reload          # manual hot-reload trigger
 ```
 
 Run `animus daemon restart` after changing plugin binaries or `plugins.lock`,
-transport settings, `principals.yaml`, `ANIMUS_DAEMON_*` variables or
-`--phase-timeout-secs`, and after raising `pool_size`.
+transport settings, `principals.yaml`, `ANIMUS_DAEMON_*` variables or the
+queue pool size above its startup limit. Pass `--phase-timeout-secs N`
+on every start or restart that needs a runner timeout. The saved value alone
+has no effect in rc.55.
 
 ## Infinite Retry Loop
 

@@ -47,11 +47,17 @@ Useful flags:
 - `--reasoning-effort low|medium|high` overrides provider reasoning effort (also settable as `reasoning_effort` on agent profiles and phase `runtime`).
 - `--permission-mode <MODE>` passes a provider permission/approval mode to the provider plugin, which maps it onto its driver (claude `default|acceptEdits|bypassPermissions|plan` natively; codex `untrusted|on-failure|on-request|never` via its MCP driver; gemini `default|auto_edit|yolo` via ACP — transports since v0.6.9). Precedence: flag > `permission_mode` in `--context-json` > the `--agent` profile's `permission_mode` field. Unknown values warn but pass through.
 - `--approvals` enables kernel-mediated approvals: transports route permission decisions through the `animus.agent.request_approval` MCP tool (claude wires it as `--permission-prompt-tool`; the other providers route through their MCP/ACP drivers' approval wiring, falling back to a prompt instruction block). Implied when the `--agent` profile declares an `approval_policy`.
+  For human review of shell calls, use `default: ask`, exclude `Bash` from
+  auto-allow patterns and ensure the provider actually requests approval.
 - `--cwd <PATH>` must resolve inside the project root.
 - `--timeout-secs <N>` caps the run.
 - `--context-json <JSON>` passes agent context.
 - `--runtime-contract-json <JSON>` overrides runtime contract fields.
-- `--detach` only suppresses event streaming; the command still blocks until the provider finishes (events go to the JSONL log). For fire-and-forget, background the process or use `animus workflow run` / `animus queue enqueue`. `animus.agent.run` also blocks, although its `detach` defaults to true.
+- `--detach` suppresses event streaming and still waits for the provider.
+  With `--json`, rc.55 prints `submitted` without the blocking warning.
+  Check process completion and the run log. For background work use
+  `animus workflow run` or `animus queue enqueue`. `animus.agent.run`
+  also blocks with its default `detach: true`.
 - `--stream true|false` controls stdout event streaming.
 - `--save-jsonl true|false` controls persisted run logs.
 - `--jsonl-dir <PATH>` overrides persisted run log location.

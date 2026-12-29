@@ -13,23 +13,20 @@ of v0.5.20 specific kinds are no longer hard-coded), `workflow_runner`,
 `queue`, and `config_source` (required since v0.6.0 — the kernel sources its
 workflow config exclusively from this plugin).
 
-```bash
-animus daemon preflight
-animus install                  # project has a committed animus.toml (v0.6.9+)
-animus plugin install-defaults --flavor default --yes   # no-manifest fallback
-animus daemon preflight
-```
+Run `animus daemon preflight` and read each failing role's reason. For
+missing plugins, choose the applicable installation path and rerun preflight.
 
-In a project with a committed `animus.toml`, `animus install` is the canonical
-fix: it installs the declared plugin set globally, in `~/.animus/plugins/`.
+- With a manifest, review `animus.toml` and the plugin lock before running
+  `animus install`. It installs the declared plugins in `~/.animus/plugins/`.
+  Interactive installs can trust new publishers without asking and allow
+  reserved provider names.
+- Without a manifest, use `animus plugin install-defaults` for the active
+  flavor's required set. `--include-recommended` adds recommended extras.
+
 `animus install --locked` with a project lock installs into
 `<project>/.animus/plugins/` instead, which daemon plugin discovery skips;
-start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"` to use those
-binaries. Without a manifest,
-`animus plugin install-defaults` (no flags) installs the flavor's full
-required set — provider, both subject backends, config_source, transport,
-workflow runner, and queue — so a single pass covers every preflight role.
-`--include-recommended` adds the recommended set.
+verify all executables there before opting in with
+`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
 
 Preflight behavior:
 
@@ -56,7 +53,9 @@ Preflight behavior:
 Useful startup flags:
 
 - `--auto-install` — install missing recommended default plugins before continuing.
-- `--skip-preflight` — bypass the plugin check for local development only.
+- `--skip-preflight` bypasses readiness checks. Keep preflight enabled.
+  If runner discovery fails, including after startup, rc.55 can fall back
+  to an unchecked runner from the project's `.animus/plugins/` directory.
 
 ## Starting the Daemon
 
@@ -75,8 +74,8 @@ ignores the flags you passed and **clears `daemon pause`**, so dispatch
 resumes. Use `daemon restart` to apply flags. The legacy `--autonomous` flag was removed — `daemon start` now
 errors on it as an unknown argument.
 
-The daemon is **queue-only**: it executes explicitly-enqueued entries
-(`animus queue enqueue`) plus cron `schedules:` occurrences. It never scans
+The daemon dispatches explicit queue entries, due schedules and triggers.
+It never scans
 the subject backend for Ready subjects, and a `ready` status alone does not
 cause pickup.
 
@@ -108,8 +107,9 @@ Gracefully stops the running daemon, then starts it again detached. If the
 daemon is not running, it just starts. Accepts every `daemon start` flag.
 `--pool-size`, `--interval-secs`, `--max-tasks-per-tick` and
 `--stale-threshold-hours` are saved and reused when omitted. Pass
-`--phase-timeout-secs`, `--startup-cleanup`, `--reconcile-stale`,
-`--auto-install` and `--skip-preflight` again each time.
+`--phase-timeout-secs`, `--startup-cleanup`, `--reconcile-stale` and
+any required preflight overrides again each time. Keep preflight enabled
+for normal operation.
 `--shutdown-timeout-secs` (max seconds to wait for in-flight agents before
 force-stopping the old daemon) defaults to **60**.
 
@@ -159,6 +159,12 @@ until capacity frees.
 
 ## Monitoring
 
+In rc.55, `animus --json daemon agents` and `animus.daemon.agents` return
+a placeholder `agents: []` over the daemon connection. Offline they fall
+back to an `active_agents` count. Plain `animus daemon agents` uses the
+count even when connected. Check `animus workflow list` and `animus status`
+before concluding the pool is idle.
+
 ### Observe (front-door)
 
 ```bash
@@ -204,7 +210,8 @@ it prints only `status: stopped`. Also reports:
   a plugin disabled by the restart supervisor (default budget: 3 restarts in
   60s, then 5-minute cooldown) shows restart count and `cooldown until <ts>`.
 - `budget_enforcement: {enabled, last_sweep_at}` plus a breaches-in-last-24h
-  rollup with the worst offender.
+  rollup with the worst offender. Repeated CLI cost reports can log the
+  same breach again. Compare run IDs and limits with `animus cost decisions`.
 
 ### Metrics
 
@@ -330,9 +337,12 @@ knobs: `--max-daily-usd` (rolling-24h fleet cost cap; pass `0` to clear) and
 `--silent-threshold-mins` (default 20). There is no `--auto-run-ready`; the
 old `--auto-merge` / `--auto-pr` knobs were removed.
 
-Lowering `--pool-size` applies on the next tick. After raising it, run
-`animus daemon restart`: the running daemon keeps the smaller queue limit it
-started with.
+Queue dispatch takes the smaller of the configured pool size and the
+recorded startup size when both are set. A decrease applies on the next
+tick, and you can raise it again up to the startup size. Restart to exceed
+that size. For example, a daemon started with three slots can go from
+three to one and back to three live. Four needs a restart. Pass any
+required `--phase-timeout-secs` again on restart.
 
 The fleet cap can also be set in workflow YAML as
 `daemon.budget.max_cost_usd_per_day`. The `daemon config` value wins, and `0`

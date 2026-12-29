@@ -41,7 +41,9 @@ unavailable (missing plugin / network) = 5.
 
 ## First Fix for Missing Plugins
 
-Project with a committed `animus.toml` (v0.6.9+):
+For an existing `animus.toml`, review publishers, paths and pins before
+installation. Interactive manifest installs can auto-trust unknown plugin
+publishers and bypass the reserved provider name check.
 
 ```bash
 animus daemon preflight
@@ -74,7 +76,7 @@ animus plugin install launchapp-dev/animus-workflow-runner-default@v0.4.74 --for
 
 `animus daemon start` and `animus daemon run` run preflight by default.
 Use `--auto-install` to install recommended missing defaults. Use
-`--skip-preflight` only for local development or intentionally degraded runs.
+`--skip-preflight` only in a trusted development checkout with verified binaries.
 
 ## The Project Manifest: `animus.toml` (v0.6.9+)
 
@@ -96,7 +98,7 @@ animus remove animus-subject-linear
 - Plain `animus install` / `animus add` install to the global
   `~/.animus/plugins/`. `animus install --locked` installs to
   `<project>/.animus/plugins/`, which daemon discovery skips; in CI/Docker,
-  start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
+  verify that directory's executables before setting `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
 - A plugin in the lock but not in `animus.toml` fails `--locked` as drift.
   `plugin install` and `install-defaults` run inside a project add such
   entries, so declare project plugins with `animus add`.
@@ -119,10 +121,13 @@ Default discovery order (first source to yield a name wins):
 4. `$ANIMUS_PLUGIN_PATH` (colon-separated directories)
 5. System `$PATH` (opt-in only)
 
-**Daemon plugin discovery skips the project-local tier.** One fallback remains:
-if no workflow runner is discovered (for example with `--skip-preflight`),
-dispatch runs one found in `<project>/.animus/plugins/`, so don't skip
-preflight in a repo you did not write. Only `animus plugin list`, `info`, `ping`, `call`, `rename`, and the
+**Daemon plugin discovery skips the project-local tier.** If the runner
+becomes unavailable after startup or preflight is skipped, dispatch can
+select an executable from `<project>/.animus/plugins/` without checking
+its lock entry or signature. Keep preflight enabled and verify project-local
+binaries before opting into their discovery.
+
+Only `animus plugin list`, `info`, `ping`, `call`, `rename`, and the
 MCP plugin tools read the tier, and there it wins name collisions with global
 installs. `daemon preflight`, `plugin status`,
 `plugin doctor`, and `animus doctor` ignore it too, so a plugin can appear in
@@ -378,7 +383,8 @@ CLI-first surfaces in the current reference.
 - Daemon preflight fails: `animus install` in a manifest project, else `animus plugin install-defaults` (covers every required role), then rerun preflight. The error message includes the exact per-role install commands.
 - Preflight says the queue "does not advertise generation_fenced_leases_v1" or the runner "does not advertise execution_fence_v1": the plugin is installed but too old. Run the printed `animus plugin install … --force` fix. If `animus.toml` pins the old queue tag, use `animus add launchapp-dev/animus-queue-default@v0.4.0 --force`.
 - Plugin installed but not discovered: check `~/.animus/plugins.yaml`, the global install dir, `ANIMUS_PLUGIN_DIR`, and `ANIMUS_PLUGIN_PATH`; add `--include-system-path` only when needed. Also check `.animus/plugin-scope.yaml` — a `flavor-only` or `allowlist` scope can filter the plugin out of discovery.
-- Project install not taking effect in the daemon: expected. Start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`, or install the plugin globally.
+- If the daemon misses a project install, verify all binaries there before
+  setting `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"` or install the plugin globally.
 - Bad provider plugin: uninstall it or move its binary out of discovery. `ANIMUS_PROVIDER_DISABLE_PLUGIN` was removed and has no effect.
 - Subject calls all fail: check `ANIMUS_DAEMON_DISABLE_SUBJECT_PLUGINS` and whether a subject backend claims the requested kind.
 - Log tail is wrong: check `ANIMUS_DAEMON_DISABLE_LOG_STORAGE_PLUGIN`; when set, Animus forces the in-tree `events.jsonl` fallback.

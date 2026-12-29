@@ -46,6 +46,6 @@ my-pack/
 4. Use decision contracts on review-style phases that should gate progress.
 5. Test with `animus pack info --path ./my-pack` before installing or publishing (the `pack inspect` alias was retired in v0.5.14), and preview dependency/plugin resolution with `animus pack install --path ./my-pack --dry-run`.
 6. Neither command checks permissions, overlays, or MCP descriptors, and one bad active pack stops the whole project's workflow config from loading. After installing, run `animus --json workflow config validate | jq -e '.data.valid'`; the validate command itself exits 0 even when the config is invalid.
-7. Put `schedules:` and `mcp_servers:` in the pack's workflow YAML. In rc.55 the `[schedules]` and `[mcp]` manifest files are validated but not merged into the running config.
+7. Put `schedules:` and `mcp_servers:` in the pack's workflow YAML. rc.55 checks schedule file paths and MCP descriptors but does not merge those files. Verify both sections in `animus --json workflow config get`.
 
 If the task shifts from manifest work to runtime overlays or registry operations, open the corresponding reference file instead of broad-reading every pack detail.

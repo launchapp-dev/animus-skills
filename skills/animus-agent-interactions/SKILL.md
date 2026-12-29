@@ -51,16 +51,16 @@ agents:
       # Patterns match the TOOL NAME, not the shell command inside it.
       auto_allow: ["Read", "Grep", "Glob"]
       auto_deny: ["WebFetch", "mcp__github__*"]
-      default: ask                  # ask | allow | deny | llm; leave Bash to ask/llm
+      default: ask                  # ask | allow | deny | llm
       evaluator_model: anthropic/claude-haiku-4-5   # default: llm only — judge model
       evaluator_instructions: "Deny anything touching billing or prod."
 ```
 
-> **Do not rely on `auto_deny` to block a shell command such as a push.** For a
-> claude permission prompt the matched name is `Bash`, so `git push*` or
-> `git.push*` never matches, and with `default: allow` the push runs. To gate
-> commands, leave `Bash` out of `auto_allow` and use `default: ask` (or `llm`):
-> the reviewer sees the full command.
+> **For human review of shell commands**, use `default: ask` and ensure no
+> `auto_allow` pattern matches `Bash`. Check that the provider forwards
+> permission requests. In `request_approval`, a command glob such as
+> `git push*` cannot match the tool name `Bash`. With `default: allow`
+> that request can be approved. `default: llm` delegates the decision to a model.
 
 - `auto_allow` / `auto_deny` are case-sensitive `*`-glob lists that must match
   the whole `tool_name` when present, otherwise the `action`. `auto_deny` wins

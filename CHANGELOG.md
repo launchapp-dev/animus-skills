@@ -1,5 +1,28 @@
 # Changelog
 
+## 3.3.2 — 2026-12-28
+
+This patch updates 21 skills for Animus CLI **v0.7.0-rc.55**. The CLI,
+runner and plugin version targets remain unchanged.
+
+### Corrections for Animus CLI 0.7.0-rc.55
+
+- Corrected the v3.3.1 budget guidance. An unchanged cap can stay silent
+  after a phase advance or pause again when the phase that recorded it
+  reruns. Earlier attempts can count toward daily spend under separate
+  workflow IDs. Repeated cost reports can inflate breach counts.
+- Clarified the startup timeout, live pool changes, five-lease queue limit,
+  agent reporting, queue order checks and worktree pruning for plugin tasks.
+  Repeating `daemon start` on a live daemon can clear a manual pause.
+- Updated setup, pack, approval and plugin trust guidance. Added checks for
+  omitted YAML fields, stale CLI hints and incomplete installed skill files.
+
+### Verification
+
+All 31 skills passed the repository and Codex validators. The starter
+workflow, model routing, budget and pack support examples passed in
+isolated rc.55 projects.
+
 ## 3.3.1 — 2026-12-28
 
 Full audit of the skills against animus-cli **v0.7.0-rc.55** (runner 0.4.74,
@@ -15,9 +38,8 @@ Not re-audited: `animus-portal-operations` (rc.52), `document-author` and
   not the shell command. The old `auto_deny: ["git.push*"]` example did not
   block a push. If you copied it, use `default: ask` and leave `Bash` out of
   `auto_allow`.
-- **Budgets:** documented that rework spend is undercounted, and that resuming
-  a paused run without raising its cap leaves it uncapped. Token caps must be
-  written without underscores (`1000000`).
+- **Budgets:** documented rework and resume behavior, corrected above.
+  Token caps must be written without underscores (`1000000`).
 - **Setup and packs:** the starter workflows now validate. The first-party
   `animus.task`, `animus.requirement`, and `animus.review` packs need agents
   and phases that rc.55 no longer ships; the skills say how to supply or

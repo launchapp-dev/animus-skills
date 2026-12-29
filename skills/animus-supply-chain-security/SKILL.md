@@ -12,12 +12,10 @@ Deep reference for the integrity controls on `animus plugin install` and
 the post-install tamper surfaces. For install/update how-tos, see
 animus-plugin-operations.
 
-Threat model in brief: the sha256 checksum catches a corrupted or
-substituted artifact; cosign keyless signature verification catches a
-binary not published by a trusted publisher's release pipeline; the TOFU
-org prompt forces an explicit operator decision on first contact with a
-new GitHub org; the lockfile detects post-install tampering and drift on
-already-installed binaries.
+Checksums detect differences from a published digest. Signature checks
+verify release provenance according to the selected policy. A lock records
+the expected artifacts for later drift checks. Review publisher identity,
+reserved provider names and local paths separately.
 
 ## The Install Integrity Pipeline
 
@@ -161,12 +159,12 @@ Two roots, each paired with an install dir and registry:
   `animus add` write this lock but install the binaries globally.
 
 Daemon plugin discovery skips `<project>/.animus/plugins/`, so binaries shipped
-in a cloned repo are not normally run. One fallback remains in rc.55: if no
-workflow runner is discovered, dispatch runs one found in that directory, with
-no lockfile or signature check. Preflight normally stops the daemon first, so
-don't use `--skip-preflight` in a repo you did not write. To run project
-binaries on purpose, start the daemon with
-`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
+in a cloned repo are not normally run. In rc.55, when discovery finds no usable
+runner, dispatch can select a project-local runner without checking a
+signature or lockfile. Preflight usually catches a missing runner at startup,
+but a runner can also break after startup. Keep preflight enabled, verify
+the expected runner and review all executables in the project plugin directory
+before exposing it through `ANIMUS_PLUGIN_PATH`.
 
 Each entry pins version, `installed_kind`, and (schema 2.0) a `targets` map
 of per-platform integrity — `{triple → {archive_sha256,

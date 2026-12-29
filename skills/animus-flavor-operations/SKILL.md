@@ -56,7 +56,8 @@ the global install dir OR the project-scoped install set
 (`<project>/.animus/plugins/` + `.animus/plugins.yaml`) — so
 `animus plugin install --project` installs report satisfied. Daemon plugin
 discovery skips the project dir, so "satisfied" there does not mean the daemon
-loads it (start it with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`). An
+loads it. Verify every executable there before opting in with
+`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`. An
 unknown `--name` prints "not found on disk" but exits 0.
 
 `flavor install [name]` (flags: `--force`, `--yes`, `--include-recommended`)

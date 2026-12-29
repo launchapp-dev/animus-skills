@@ -164,10 +164,10 @@ devops:
   capabilities: { memory: true }   # injects the animus.memory.* MCP tools
 ```
 
-> **Do not rely on `auto_deny` to block a shell command such as a push.** For a
-> claude permission prompt the matched name is `Bash`, so `git push*` never
-> matches, and with `default: allow` the push runs. Leave `Bash` out of
-> `auto_allow` and keep `default: ask` (or `llm`) to gate commands. See
+> For human review, set `default: ask` and ensure no `auto_allow` pattern
+> matches `Bash`. A shell command pattern cannot match that tool name in
+> `request_approval`. The separate hook can deny whole command strings.
+> `default: llm` delegates decisions to a model. See
 > [Agent Interactions](../animus-agent-interactions/SKILL.md).
 
 - `permission_mode` and `approval_policy` compose: the first governs whether

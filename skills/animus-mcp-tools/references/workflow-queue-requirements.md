@@ -80,7 +80,7 @@ current config; do not invent a `file` parameter for that tool.
 | `animus.queue.list` | `project_root` |
 | `animus.queue.stats` | `project_root` |
 | `animus.queue.enqueue` | `subject_id` (qualified `kind:ID` of any kind, or bare), `title`, `description`, `workflow_ref`, `input`, `input_json`, `idempotency_key`, `run_at`, `expire_after` (requires `run_at`), `project_root` |
-| `animus.queue.reorder` | `subject_ids[]` |
+| `animus.queue.reorder` | `subject_ids[]` — copy qualified IDs from `animus.queue.list` and verify the resulting order. Unmatched IDs can be skipped |
 | `animus.queue.hold` | `subject_id`, `subject_ids[]` |
 | `animus.queue.release` | `subject_id`, `subject_ids[]` |
 | `animus.queue.drop` | `subject_id`, `subject_ids[]`, `project_root` |

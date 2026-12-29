@@ -46,7 +46,9 @@ response?, answer }` where `answer` is a readable join kept for back-compat.
 At least one of `question` / `questions` must be present.
 
 An agent profile's `approval_policy` can auto-allow or auto-deny without
-escalating; its patterns match the tool name (`Bash`), not the shell command.
+escalating. Patterns match `tool_name` when present, otherwise `action`.
+For human review of forwarded shell requests use `default: ask` and ensure
+no auto-allow pattern matches the shell tool (for example `Bash`).
 Both tools operate on the server's own project scope and take no
 `project_root`. The agent identity can be pinned with
 `animus mcp serve --agent-id <ID>` (or `ANIMUS_MCP_AGENT_ID`), making the
@@ -103,11 +105,16 @@ and `skip_preflight`.
 | `animus.daemon.pause` | `project_root` |
 | `animus.daemon.resume` | `project_root` |
 | `animus.daemon.events` | `limit`, `project_root` |
-| `animus.daemon.agents` | `project_root` |
+| `animus.daemon.agents` | `project_root` — rc.55 returns a placeholder `agents: []` over the daemon connection and an `active_agents` count offline. Check `animus.workflow.list` for running work |
 | `animus.daemon.logs` | `limit`, `search`, `project_root` |
 | `animus.daemon.config` | `project_root` |
 | `animus.daemon.config-set` | `pool_size` (alias `max_agents`), `interval_secs`, `max_tasks_per_tick`, `stale_threshold_hours`, `phase_timeout_secs`, `max_daily_usd` (fleet daily spend cap; non-positive persists as explicit uncapped; v0.7+), `silent_threshold_mins`, `notification_config` (structured; preferred over the next two), `notification_config_json`, `notification_config_file`, `clear_notification_config`, `project_root` |
 | `animus.daemon.observe` | `since`, `source` (`logs`/`events`/`stream`/`workflow`), `workflow_id`, `limit`, `project_root` |
+
+Pass `phase_timeout_secs` directly to `animus.daemon.start` when a runner
+timeout is required. rc.55 stores the `config-set` value but omitting it
+at startup disables that process timeout. Queue dispatch can grow live up
+to the recorded startup pool size, with at most five active queue leases.
 
 `animus.daemon.observe` is the observability front-door: it returns the
 merged, chronological window of daemon events + logs (or routes to a single
@@ -125,7 +132,8 @@ running.
 `animus.budget.get` / `animus.budget.set` need CLI v0.7+.
 
 `animus.cost.decisions` lists recorded budget-cap breaches from the scoped
-breach log. Works offline. A latched fleet-cap breach also flips
+breach log. CLI cost reports can add repeated records for one breach.
+The log works offline. A latched fleet-cap breach also flips
 `animus.daemon.health` to Degraded with `dispatch_paused` /
 `daily_cap_exceeded` fields.
 
