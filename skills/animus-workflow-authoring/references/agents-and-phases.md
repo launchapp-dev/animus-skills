@@ -172,7 +172,7 @@ workflows:
 ```
 
 Rich workflow-step `max_rework_attempts` is accepted and validated but is not
-the counter used by the rc.50 lifecycle. Transition `guard` is also not
+the counter used by the kernel lifecycle. Transition `guard` is also not
 evaluated. Every cycle must therefore have a deterministic escape and rely on
 `phases.<target>.retry.max_attempts`.
 
@@ -184,8 +184,8 @@ compared with `pass_threshold`. `on_fail: rework` repeats up to `max_reworks`,
 then blocks; `on_fail: block` blocks immediately. An inoperable check fails
 closed.
 
-This is runner-version dependent. The older runner pinned by the rc.50 CLI
-default-install manifest does not execute evals; portal runner 0.4.71 does.
-Additionally, current eval rework counters are in-memory and reset across a
+This is runner-version dependent. Runner 0.4.5, pinned by the rc.52 CLI
+default-install manifest, does not execute evals; audited portal runner 0.4.74
+does. Additionally, current eval rework counters are in-memory and reset across a
 runner restart/resume. Keep an independently bounded lifecycle retry and do
 not use eval counts as durable business-state authority.

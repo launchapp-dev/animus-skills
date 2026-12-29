@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$")
 TOP_LEVEL_RE = re.compile(r"^([A-Za-z0-9_-]+):(?:\s*(.*))?$")
 STRING_META_RE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*"([^"\n]*)"\s*$')
 QUOTED_VALUE_RE = re.compile(r'^  ([A-Za-z0-9_-]+):\s*"([^"\n]*)"\s*$', re.M)
@@ -93,8 +94,8 @@ def validate_skill(path: Path) -> list[str]:
                     errors.append(f"metadata value is not a quoted string: {line.strip()}")
                     continue
                 metadata[match.group(1)] = match.group(2)
-        if metadata.get("animus-version") != "0.7.0-rc.50":
-            errors.append("metadata.animus-version must be 0.7.0-rc.50")
+        if not VERSION_RE.fullmatch(metadata.get("animus-version", "")):
+            errors.append("metadata.animus-version must be an explicit version, e.g. 0.7.0-rc.52")
 
     sidecar = path.parent / "agents" / "openai.yaml"
     if not sidecar.is_file():

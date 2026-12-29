@@ -3,7 +3,7 @@ name: animus-mcp-setup
 description: Connect Claude Code, Codex, Cursor, OpenCode, or another MCP host to `animus mcp serve`, including `.mcp.json`, permissions, verification, and connection troubleshooting. Use when the host cannot discover or call Animus; use animus-mcp-servers-for-agents for MCP servers consumed inside Animus agent runs.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # MCP Server Setup
@@ -78,6 +78,13 @@ The pins are appended automatically on the agent-injection paths
 (`animus agent run --agent`, workflow phases); set them yourself only when
 hand-wiring a server for a known agent.
 
+An actor-bound server exposes an allowlisted subset, not every global tool.
+In rc.52 all four `animus.environment.*` tools are management-only and removed
+from that subset. `--management` adds the interaction inbox; it does not
+remove actor restrictions. Do not strip a run's actor binding to recover a
+missing tool. The hosted Portal has its own flat-named catalogue; inspect it
+separately using [Portal operations](../animus-portal-operations/SKILL.md).
+
 Do not put API keys in `.mcp.json` `env` blocks. Store credentials in the OS
 keychain with `animus secret set <KEY>` (preferred, v0.5.8+); workflow YAML
 `${VAR}` interpolation and plugin spawning check keychain entries when the
@@ -120,7 +127,7 @@ Families and their purposes:
 | `animus.subject.*` | 8 | Task, requirement, and external subject CRUD plus batch create/update |
 | `animus.queue.*` | 7 | Dispatch queue management (bulk `subject_ids[]` on hold/release/drop) |
 | `animus.workflow.*` | 22 | Workflow execution, phases, gate approve/reject, checkpoints (12 runtime) plus definitions/config, including the config write-back subgroup `config.set` / `config.agent-set` / `config.agent-remove` / `config.workflow-set` / `config.workflow-remove` (10 definition/config) |
-| `animus.environment.*` | 4 | Environment-plugin node inspection/reaping: `list`, `get`, `teardown`, `reap` (reap defaults to dead-only; v0.7-rc.26+/portal only — not on 0.6.x local installs) |
+| `animus.environment.*` | 4 | Management-only `list`, `get`, `teardown`, `reap` on v0.7 CLI MCP; excluded from actor-bound servers. rc.52 default reap consults journal liveness; these names do not imply hosted Portal wrappers. |
 | `animus.output.*` | 6 | Run output, JSONL, monitor, artifacts |
 | `animus.logs.*` | 1 | Active log backend tailing |
 | `animus.skill.*` | 5 | Skill list, resolve, search, create, update (project or user scope) |
@@ -246,6 +253,11 @@ argv. Details live in `docs/reference/mcp-oauth.md` in the animus-cli repo.
 - Check `enableAllProjectMcpServers: true` in Claude settings.
 - Restart again after upgrading `animus`; many clients cache the tool list.
 - `animus.interactions.*` only appear with `--management`.
+- Actor-bound runs intentionally omit global management tools, including
+  environment cleanup. Inspect the serving context before treating omission
+  as a connection failure. Use an authorized management connection for the
+  target deployment; a local CLI server is not automatically the hosted
+  Portal's management context.
 
 ### Subject calls fail
 

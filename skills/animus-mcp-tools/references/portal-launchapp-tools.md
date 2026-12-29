@@ -25,8 +25,9 @@ proves the runtime version or authority.
 
 These are targeted definition tools wrapping workflow config write-back. They
 can author a simple agent + phase + workflow, but are not a lossless editor for
-the full kernel model. Prefer one full Team Studio publication for coordinated
-multi-object changes and verify the effective config afterward.
+the full kernel model. Full Team Studio publication is suitable for coordinated
+changes only when it can preserve every relevant raw config field; check the
+placement limitations below before choosing it.
 
 | Tool | Access | Key parameters |
 |------|--------|----------------|
@@ -52,10 +53,19 @@ can drop `phase_mcp_bindings`, and omission of an agent server list can fall
 through broadly. Prefer explicit non-empty least-privilege agent assignments;
 never rely on `[]` as a deny rule.
 
-Do not call `team_workflow_set` on a workflow with opaque execution metadata.
-The full Studio path preserves existing environment/workspace/publication but
-cannot author those fields on a new workflow. Always compare
-`team_config_get` before and after any write.
+In the Portal source audited on 2026-09-23 with CLI rc.52,
+`team_workflow_set` replaces the entire workflow definition and omits
+environment/workspace/publication. Do not use it to patch a workflow carrying
+those fields. Full Studio preserves existing singular workflow pins but cannot
+author new ones; its fresh serializer drops top-level `environment_routing`,
+`workspaces`, and phase placement metadata. Use a trusted lossless raw-config
+path or versioned reconciler for these cases. Compare the affected full source
+and `team_config_get` before/after; effective config is not raw write-back input.
+
+CLI rc.52 candidate validation accepts `workflow config validate --file -
+--json`; inspect `data.valid`, because an invalid candidate can exit 0. The
+public Portal catalogue does not thereby acquire a candidate-validation tool.
+See [authoring limits](../../animus-workflow-authoring/references/portal-runtime-and-authoring.md).
 
 ## Script registry — durable command-phase scripts
 
@@ -134,7 +144,9 @@ and survives redeploys. `path` installs materialize into `/app/.animus/skills`;
 `skill_create` writes project-scope skill definitions at
 `.animus/config/skill_definitions/` — both are ephemeral and wiped on
 redeploy. Prefer GitHub installs for anything that must persist. Org-owned
-skill packs are re-seeded on boot.
+skill packs are seeded at pinned revisions. Verify `skill_list`/`skill_info`
+names and origins; editing the source repository does not update a running
+Portal. Seed pin advancement belongs to its release path.
 
 ## Knowledge notes (`note_*`)
 
@@ -197,7 +209,9 @@ and keep the complete repair in one call under the transaction-scoped Team
 lock `pg_advisory_xact_lock(1906075)`. Do not use session-scoped
 `pg_advisory_lock` through the pooled handler. Config repairs must preserve the
 deployed normalized/blob contract and advance the cache-visible timestamp;
-reload, re-read, and canary before resuming.
+reload, re-read, and verify the repaired invariant before resuming affected
+dispatch. Metadata-only repairs can use complete before/after comparison;
+changed execution behavior needs the incident's authorized execution check.
 
 ## Packs
 
@@ -235,6 +249,22 @@ Read tools for all members; the mutators are ADMIN.
 | `logs_tail` | read | `lines?` (default 100, max 1000) — true tail of the daemon's structured log file |
 | `daemon_pause` | ADMIN | none — stop leasing new work (in-flight runs continue) |
 | `daemon_resume` | ADMIN | none |
+
+## Remote-node management boundary
+
+The 2026-09-23 audited public Portal MCP catalogue has no dedicated node
+inventory, get, reap, or teardown tools. Do not invent flat `environment_*`
+counterparts to the dotted management tools. Discover again for a different
+deployment. Workflow cancel/pause/resume tools affect workflow lifecycle;
+their success does not prove a provider service was removed.
+
+Use [Portal remote-node operations](../../animus-portal-operations/references/remote-nodes.md)
+for readiness and run/lease/provider correlation. When dedicated tools are
+absent, authorized access to the same runtime's trusted management MCP or
+host/admin CLI is required for node management. HTTP transport 0.2.3 exposes
+generic plugin RPC, but that is not equivalent to the CLI's journal-aware reap
+path or the Portal application API's authorization contract. Do not turn it
+into a cleanup workaround.
 
 ## Renamed dispatch params (v0.7 breaking, portal side)
 

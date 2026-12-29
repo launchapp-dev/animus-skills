@@ -176,8 +176,12 @@ Key files:
   **in-memory only** — an on-disk `config/workflow-config.v2.json` is a hard
   load error, not a cache.
 - `workflow-environments/<run_id>.json` (v0.7-rc/portal only) are durable
-  environment-broker leases for runs pinned to an execution environment;
-  stale leases are cold-torn-down by the daemon's startup reaper.
+  broker leases keyed by workflow run ID. On rc.52, startup can adopt a Ready
+  lease claimed by a matching Running checkpoint; it tears down unclaimed
+  complete handles and retains failed cleanup obligations. Whole-run remote
+  sessions can instead record handles in phase-session checkpoints, so a
+  missing broker lease is not proof that no remote node exists. See
+  [node lifecycle and cleanup](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md).
 - `interactions/` stores pending agent questions/approvals
   (`animus agent interactions`).
 - `mcp-oauth-cache/<server>.json` caches resolved OAuth tokens for
@@ -383,8 +387,9 @@ rows are v0.7-rc/portal only — absent on 0.6.x local installs):
 | Variable | Purpose |
 |----------|---------|
 | `ANIMUS_ENVIRONMENT_DELEGATE` | Gate: delegate worktree materialization to the resolved environment plugin (default off; v0.7-rc/portal only) |
-| `ANIMUS_ENVIRONMENT_EXEC` | Gate: route agent exec through resolved environment plugins (default off; no silent local fallback once resolved; v0.7-rc/portal only) |
+| `ANIMUS_ENVIRONMENT_EXEC` | In rc.52, unset consults compiled routing; empty/`0`/`false`/`no`/`off` forces local execution; another value selects an environment ID. No silent local fallback after remote resolution. |
 | `ANIMUS_ENVIRONMENT_BROKER_*` | Daemon-set on runners: private broker socket/bearer for exec proxying — not user-set (v0.7-rc/portal only) |
+| `ANIMUS_ENV_RAILWAY_IMAGE` | Railway node-image selection, separate from the parent kernel/runner version. Portal manifests may populate it; verify the effective value after activation using the [Portal node procedure](../../animus-portal-operations/references/remote-nodes.md). |
 | `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME` | Kill-switch: skip the boot reconcile that RESUMES in-flight runs from a durable workflow_journal after restart (v0.6.27+, mainline) |
 | `ANIMUS_MCP_OAUTH_CACHE_DIR` | Relocate the MCP OAuth token cache (containerized/durable-volume deployments). v0.7-rc/portal only — on 0.6.x local installs the path is hardwired to `~/.animus/<repo-scope>/mcp-oauth-cache/` |
 

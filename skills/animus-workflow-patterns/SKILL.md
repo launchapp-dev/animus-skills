@@ -3,7 +3,7 @@ name: animus-workflow-patterns
 description: Choose and assess safe Animus workflow patterns for coding delivery, deterministic quality gates, bounded rework, event automation, approvals, publication, and external effects. Use when deciding the workflow's shape or production readiness; use animus-workflow-authoring for exact YAML fields and Portal tooling.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Animus Workflow Patterns
@@ -37,6 +37,9 @@ before relying on evals, environments, publication, or crash recovery.
    idempotency are three different contracts.
 8. Workflow success, task completion, publication, merge, deployment, and
    delivery are separate facts. Persist and verify the fact that matters.
+9. Remote execution has an owner: whole-run session, daemon broker, or runner.
+   Correlate the workflow run ID with the durable handle and provider service;
+   a subject ID, missing local process, or inventory orphan flag is insufficient.
 
 ## Default design sequence
 
@@ -111,9 +114,16 @@ tenant, resource, and operation scope at the server/API boundary.
 - Every cycle has a real durable bound and terminal escape.
 - Dispatch and external effects have independent stable keys.
 - Publication/effects retain recovery state until remote verification.
+- The remote execution owner and exact node image/runtime are known; placement
+  survives the authoring surface and a phase override is not assumed to replace
+  an already acquired broker node.
 - One canary has exercised the exact subject, provider, environment, and
-  terminal-effect path.
+  terminal-effect path, including observed cleanup or intentional retention.
 - Monitoring uses journal state/decisions/receipts, not transcript presence.
 
 For hosted authoring limitations, read
-[animus-portal-operations](../animus-portal-operations/SKILL.md).
+[Portal remote-node operations](../animus-portal-operations/references/remote-nodes.md).
+For recovery and residual cleanup, use the
+[node lifecycle procedure](../animus-environment-operations/references/node-lifecycle-and-cleanup.md):
+restart may adopt a recorded lease, and direct infrastructure deletion is not
+workflow cancellation or publication verification.

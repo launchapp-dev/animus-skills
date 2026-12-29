@@ -3,7 +3,7 @@ name: animus-observability
 description: Gather and correlate Animus runtime evidence from status, health, metrics, structured streams, logs, run output, decisions, artifacts, plugin state, and trigger events. Use when determining what happened or whether the system is ready; use animus-daemon-operations to change daemon lifecycle and animus-troubleshooting to choose a repair.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Observability
@@ -207,6 +207,31 @@ animus doctor --fix
 - Plugin handshake failures capture the plugin's stderr into the failure
   message, and transient (re)spawn failures self-retry (v0.6.33) — check
   the reported `last error` before assuming a plugin binary is broken.
+
+## Remote execution evidence
+
+Record parent kernel, runner, environment-plugin, and node-image/runtime
+identities separately. A healthy parent or a manifest digest does not prove
+that a remote node runs the expected kernel. Treat an unavailable deployment
+source revision as unknown, not as the latest repository revision.
+
+For a run, correlate journal status/progress, phase checkpoint bindings,
+`workflow-environments/<run_id>.json` when brokered, provider service, and
+publication/cleanup receipts. Whole-run remote sessions can keep running
+without a local runner PID. Broker acquisition is keyed by run ID.
+
+With authorized host management access, `animus environment list/get` adds
+provider inventory. Railway 0.4.33 returns null run/image fields and computes
+`orphan` from deployment state; it is not an ownership verdict. Plugin status
+may report non-provider plugins as `discovered` without a PID; use run/node
+evidence before diagnosing them as dead.
+
+Portal MCP has a separate live catalogue; do not invent flat environment
+tools from the dotted local names. Use the
+[Portal node procedure](../animus-portal-operations/references/remote-nodes.md)
+for access and version checks, and [node lifecycle and cleanup](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+to interpret retained handles and cleanup results. An inspection request
+does not require a provisioning or destructive canary.
 
 ## Web UI
 

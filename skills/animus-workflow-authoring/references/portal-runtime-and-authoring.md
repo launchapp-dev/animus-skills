@@ -1,8 +1,10 @@
 # Portal Runtime and Authoring Limits
 
-This describes the hosted animus-launchapp generation currently running
-Animus rc.50 and workflow runner 0.4.71. Inspect live health and config first;
-the release can advance independently of this document.
+Audited on 2026-09-23 against CLI rc.52, runner 0.4.74, Railway environment
+plugin 0.4.33, and Portal source `4e20584abb5143bf9ac0af58b6105f9de708f7ea`.
+Inspect live versions and config first; source findings are not proof of the
+deployed application revision. For node operations, read
+[Portal remote nodes](../../animus-portal-operations/references/remote-nodes.md).
 
 ## Runtime topology and durability
 
@@ -14,7 +16,14 @@ The base image does not blindly own the current runtime. A pinned, signed,
 hashed manifest stages kernel/plugins/runner/web assets under `/data/runtime`,
 checks compatibility and preflight, then atomically activates the candidate.
 Failed activation preserves last-known-good. Hot activation restarts affected
-processes and daemon recovery resumes orphaned runs.
+processes; recovery reconciles recorded runs and leases rather than treating
+every missing local runner as an orphan to delete.
+
+The audited source has a node-image refresh defect: after importing a manifest
+pin, a later activation can treat that value as an explicit override and retain
+the old image. Check active manifest, daemon-effective image selection, and the
+actual provider service/image independently. Do not infer node runtime versions
+from the parent versions or assert that this source defect occurred live.
 
 `/healthz` is liveness and may remain 200 while runtime is degraded.
 `/readyz`, daemon health, plugin/provider readiness, and the nested active
@@ -30,13 +39,14 @@ volume is fatal for a manifest-selected deployment.
 
 First-boot YAML seeds Team config; it is not canonical afterward.
 
-The safest multi-object authoring path is one full Team Studio publication:
+For a config fully represented by the Team model, one full Studio publication
+coordinates multi-object authoring:
 
 1. Read the actor-scoped canonical Team model.
 2. Validate agents, providers/capacity, global phase names, protected assets,
    skills, MCP servers, and transcript prerequisites.
-3. Serialize under a Postgres advisory lock; no task runs during preview/
-   publication.
+3. Serialize under a Postgres advisory lock. Preview/publication does not itself
+   launch a task; that lock does not pause the daemon or stop unrelated runs.
 4. Apply the full config, re-stamp portal metadata, seal an immutable
    publication receipt, and restore the previous snapshot on failure.
 5. Reload and re-read effective config.
@@ -45,7 +55,8 @@ Targeted `team_*` MCP writes are useful for simple fields, but are not a
 lossless general editor:
 
 - `team_workflow_set` rebuilds only ID/name/description/phases/budget and can
-  strip `environment`, `workspace`, and `publication`.
+  strip `environment`, `workspace`, and `publication`: the target definition
+  is replaced rather than merged.
 - `team_phase_set` stamps `idempotency: unknown` after `extraConfig`.
 - Team serialization can drop `phase_mcp_bindings`; use agent-level bindings.
 - Structured agent `runtimePolicy` is not reliably round-tripped. For
@@ -53,25 +64,57 @@ lossless general editor:
   until the platform preserves it.
 - Full Team publication currently emits empty workflow descriptions and null
   budgets, so it can erase lower-level values.
-- Existing environment/workspace/publication metadata survives a full Studio
-  save, but Studio cannot author those fields for a new workflow.
+- Existing singular workflow environment/workspace/publication metadata
+  survives a full Studio save, but Studio cannot author new values, including
+  for admins. The full serializer drops top-level `environment_routing` and
+  `workspaces`, plus phase placement metadata. Preserving a workspace name
+  does not preserve its definition. A Studio snapshot/rollback has the same
+  representational limit and is not a full raw-config backup.
 
 Do not update a workflow with opaque execution metadata through a targeted
-MCP call. Use the full Team path when it can preserve the existing fields; use
-managed bootstrap/release configuration for advanced fields the Team model
-cannot create. Always compare `team_config_get` before and after.
+MCP call or send advanced routing/multi-repo configuration through the full
+Studio serializer. Read the raw source and compare a complete candidate before
+choosing the write path. `team_config_get` is the compiled effective model;
+writing it back as raw source can bake merged pack/overlay data into the source.
+Always compare effective config before and after as a separate verification.
+
+No generally available raw-source export plus Portal-preserving apply command
+was established by this audit. `workflow config get` and `team_config_get`
+return resolved configuration, not a raw-source backup. Do not invent a
+`--raw` flag or assume bare `config set` preserves Portal metadata/receipts.
+Use the deployed config-source's verified read contract and the Portal-owned
+publication path. If those are unavailable, prepare the requested narrow diff
+for a versioned reconciler/release rather than sending it through a lossy
+editor; a display-name rename alone does not justify a new workflow run.
 
 For a **new** workflow that requires `publication`, `environment`, or
-`workspace`, the current public Team UI/MCP is insufficient. Treat this as a
-portal release change, not an operator workaround. Follow the portal-owned
-reconciler pattern: define a versioned canonical contract in portal source,
-acquire the Team publication advisory lock, read a rollback snapshot, build a
-complete config that preserves unrelated sections, apply it through
-`animus workflow config set --file -`, re-stamp portal ownership/runtime
-metadata, seal the publication receipt, and restore the snapshot on any
-failure. Advance the locked runtime/application release, then re-read and
-canary. First-boot YAML can seed a new organization but is not a migration
-mechanism for an existing canonical Postgres Team.
+`workspace`, the audited public Team UI/MCP is insufficient. Use an authorized
+trusted host management path only when it preserves the raw source and the
+Portal ownership/publication contract. Otherwise implement a portal-owned
+versioned reconciler/release. That path reads a complete rollback snapshot,
+preserves unrelated config sections, serializes under the Team publication
+lock, applies through the kernel-owned config writer, re-stamps Portal metadata,
+and records/reconciles the publication result. First-boot YAML is not a
+migration mechanism for an existing canonical Postgres Team.
+
+The [system reconciler implementation](https://github.com/launchapp-dev/animus-launchapp/blob/4e20584abb5143bf9ac0af58b6105f9de708f7ea/server/src/system-pr-orchestration.ts)
+is a source pattern for read/compare/preserve/apply behavior, not a public
+operator tool. Build a separately scoped reconciler for the requested change;
+do not modify or reuse its protected PR-review assets.
+
+CLI rc.52 provides side-effect-free candidate validation before apply:
+
+```bash
+animus workflow config validate --file - --project-root "$PORTAL_PROJECT_ROOT" --json < candidate.json
+```
+
+Use the verified Portal runtime/project, not an unrelated laptop checkout.
+Require the JSON envelope to succeed and `data.valid` to be true; an invalid
+candidate can exit 0. This check does not prove provider/node readiness or
+lossless round-tripping. The dotted MCP validator in rc.52 validates current
+config and does not accept the CLI's candidate-file parameter. After an
+authorized apply, reload, re-read complete source/effective state and verify
+the intended path; provisioning a canary is a separate execution action.
 
 ## Break-glass SQL repairs
 
@@ -153,14 +196,18 @@ versioned database migration, not an interactive break-glass edit.
 After the write, call `team_reload` when config was touched, then re-read the
 canonical object with `team_config_get` and the relevant read API. Confirm the
 full affected object—not just the edited field—plus daemon/plugin/provider
-readiness. Run one disposable canary through the exact launch path and inspect
-journaled decisions and terminal receipts. Only then restore triggers and call
-`daemon_resume`.
+readiness. For metadata-only repairs, complete source/effective before/after
+comparison can verify the invariant without execution. When execution behavior
+changed and the incident scope includes a canary, run it through the exact
+launch path and inspect journaled decisions and terminal receipts. If required
+execution verification is unavailable, report that remaining verification
+instead of resuming affected automation. Restore only the triggers/dispatch
+that were quiesced once the applicable verification passes.
 
 Roll back immediately and stop if reload fails, the effective object differs
-from the intended full object, runtime readiness degrades, the canary fails, or
+from the intended full object, runtime readiness degrades, a required canary fails, or
 concurrent drift is detected. Record the SQL shape, non-secret parameter
-description, before/after hashes, returned row count, operator, time, canary,
+description, before/after hashes, returned row count, operator, time, verification,
 rollback result, and linked product bug. Remove the workaround once the fixed
 supported path is deployed and verified.
 
@@ -264,4 +311,7 @@ second PR merely because the client timed out.
   binding whose file materialization failed may remain stale until
   reconciliation/restart.
 - The portal's own seeded Animus skill pack is pinned to a git revision. A
-  source-repository edit is not live until that pin/release is advanced.
+  source-repository edit is not live until that pin/release is advanced. Check
+  installed names and origins afterward: the 2026-09-23 audit found the July
+  seed lacked both environment-operations and portal-operations skills despite
+  newer copies existing in the source repository.

@@ -1,7 +1,8 @@
 # Runtime Architecture and Workflow Lifecycle
 
-This reference describes the current rc.50 kernel and the hosted portal's
-runner 0.4.71. Always inspect the deployed runner/plugin versions: the CLI
+The remote lifecycle below was checked against CLI rc.52, runner 0.4.74, and
+Railway environment 0.4.33 on 2026-09-23. Always inspect the deployed
+runner/plugin versions and the node image: the CLI
 repository's default install manifest can pin older behavior.
 
 ## Architecture: kernel contracts, plugin-owned behavior
@@ -56,6 +57,52 @@ fence binds the queue lease, workflow and subject generations, and any
 reserved repo base/head. A stale runner must not publish, release, or mutate a
 newer generation. Preserve the fence across retries and handoffs.
 
+## Remote execution ownership and recovery
+
+The runner chooses among three paths in order; do not assume every remote run
+uses the daemon broker:
+
+| Path | Selection and lifecycle owner |
+|---|---|
+| Whole-run remote session | For a full run, a selected plugin advertising `environment/exec_session` takes precedence. The node's own Animus executes the phases and streams journal events home. Single-phase diagnostic execution does not take this branch. |
+| Daemon broker | Otherwise, when the broker connection variables are present, the runner acquires the daemon's node. The broker owns prepare/teardown; acquire failure does not fall back to another allocation. |
+| Runner-owned node | Otherwise, a resolved remote workflow prepares a node under the runner's cleanup policy or reattaches a retained publication binding. Missing plugin, prepare failure, or exec failure does not silently run locally. |
+
+Broker acquisition is single-flight by **workflow run ID**, not subject ID.
+Parallel runs for the same subject do not thereby share a lease. The
+subject-derived identity is a legacy dispatch fallback. Record the actual run
+ID alongside the checkpoint/lease handle and provider service before recovery.
+
+The broker persists Preparing, then a complete Ready handle and checkpoint
+binding before exposing the node. Startup can adopt an exact Ready lease
+claimed by a matching Running checkpoint, subject to scheduler allocation
+checks. Unclaimed complete handles are cleanup candidates; a Preparing record
+without a handle cannot prove the provider resource was removed. Restart is
+neither unconditional node destruction nor a guarantee that every leak is gone.
+
+Whole-run session retention depends on outcome and publication: cancellation
+permits teardown; completion permits it when no publication is required, or
+when publication is durable and cleanup is `after_remote_verified`. Paused,
+failed, escalated, and exec-error outcomes initially retain the session node.
+Separately, CLI reconciliation can tear down confirmed terminal bindings after
+a 90-second grace period and retains failed cleanup obligations for retry.
+Thus initial retention is not a promise of indefinite preservation.
+
+For an authorized cancellation, use the workflow's owner-aware operation and
+verify cleanup. Runtime handle teardown can run the environment's flush hook;
+Railway direct node teardown/reap bypasses that hook. Neither raw deletion nor
+the inventory `orphan` flag establishes publication safety. Follow the
+[node lifecycle and cleanup procedure](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+for journal/handle/service correlation, adoption, publication recovery, and
+owner-aware reap previews. The
+[Portal remote-node reference](../../animus-portal-operations/references/remote-nodes.md)
+covers its narrower operating surfaces.
+
+Source anchors: [runner path selection](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_execute.rs#L486),
+[broker acquisition](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L422),
+[startup adoption](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L753),
+[session teardown policy](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_session.rs#L722).
+
 ## Launch idempotency
 
 Queue and direct-launch idempotency protect dispatch, not downstream effects.
@@ -96,7 +143,7 @@ Queue and direct-launch idempotency protect dispatch, not downstream effects.
 
 `animus --version` identifies the kernel, not all execution behavior.
 
-| Capability | rc.50 schema/kernel | CLI default runner pinned in the rc.50 source manifest | Current portal runner 0.4.71 |
+| Capability | rc.52 schema/kernel | Runner 0.4.5 pinned in the CLI rc.52 default-install manifest | Audited portal runner 0.4.74 |
 |---|---|---|---|
 | agent/command/manual phases and lifecycle routing | yes | yes | yes |
 | command JSON `phase_decision` | yes | yes | yes |

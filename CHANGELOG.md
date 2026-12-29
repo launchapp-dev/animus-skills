@@ -1,5 +1,26 @@
 # Changelog
 
+## 3.3.0 — 2026-12-28
+
+Remote-node and Portal operations audit. 14 skills target animus-cli
+**v0.7.0-rc.52** (runner 0.4.74, Railway environment 0.4.33); the other 17
+retain their v0.7.0-rc.50 baseline.
+
+### Changed
+- Audited Portal/remote-node operations against CLI rc.52, runner 0.4.74,
+  Railway environment 0.4.33, and Portal source dated 2026-09-23.
+- Added Portal node and environment lifecycle references; corrected execution
+  modes, run-ID ownership, restart adoption, journal-aware reap, retained
+  publication work, and the distinction between workflow cancellation and
+  raw provider deletion across related operations skills.
+- Documented missing dedicated Portal node controls, actor-bound MCP limits,
+  lossy Team authoring paths, node-image activation verification, and pinned
+  skill-registry delivery. Updating these skills does not deploy Portal fixes.
+- Version metadata now supports explicit per-skill audit baselines instead of
+  forcing every skill to claim rc.50.
+- Synchronized the Claude plugin and marketplace manifest versions with the
+  release; they had remained at 2.3.0 and 3.0.0.
+
 ## 3.2.0 — 2026-09-23
 
 Targets animus-cli **v0.7.0-rc.50** plus current animus-launchapp behavior.

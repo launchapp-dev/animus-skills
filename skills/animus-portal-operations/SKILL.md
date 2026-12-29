@@ -1,9 +1,9 @@
 ---
 name: animus-portal-operations
-description: Operate and author workflows on the hosted animus-launchapp Portal, including live MCP discovery, Team config, provider capacity, scripts, queues, triggers, runtime health, durability, and break-glass SQL. Use when the target is the hosted Portal; use the local domain skills without this one for a YAML-only CLI project.
+description: Operate and author workflows on the hosted animus-launchapp Portal, including remote-node diagnosis and cleanup, live MCP discovery, Team config, provider capacity, scripts, queues, triggers, runtime health, durability, and break-glass SQL. Use when the target is the hosted Portal; use the local domain skills without this one for a YAML-only CLI project.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Animus Portal Operations
@@ -11,13 +11,17 @@ metadata:
 The portal is a hosted Animus kernel with Postgres-backed Team config,
 subjects, queue, and workflow journal; durable `/data` state; independently
 versioned plugins/runner; and an OAuth-protected MCP/application boundary.
-Current production pairs rc.50 with runner 0.4.71.
+Audited on 2026-09-23 against CLI rc.52, runner 0.4.74, Railway environment
+plugin 0.4.33, and Portal source `4e20584abb5143bf9ac0af58b6105f9de708f7ea`.
+These are evidence versions, not an assertion about the current deployment.
 
 Read
 [portal runtime and authoring limits](../animus-workflow-authoring/references/portal-runtime-and-authoring.md)
 before mutating Team config or relying on durability. Read
 [runtime and lifecycle](../animus-workflow-authoring/references/runtime-and-lifecycle.md)
 when diagnosing execution.
+For ephemeral/remote nodes, use [remote-node operations](references/remote-nodes.md)
+alongside the environment operations skill.
 
 ## Discover, then act
 
@@ -40,9 +44,10 @@ other clients may hide them. A schema being visible grants nothing.
 ## Safe Team authoring
 
 Phase IDs share one global map; namespace them. Create/verify prerequisites
-before composing the workflow. Use one full Team Studio publication for
-multi-object changes when possible: it validates the model, serializes writes,
-creates a receipt, applies/reloads, and rolls back on failure.
+before composing the workflow. Use full Team Studio publication only when its
+model represents the complete configuration being preserved. It serializes
+writes, creates a receipt, applies/reloads, and rolls back its Team snapshot;
+that snapshot is not a lossless backup of every raw config section.
 
 Targeted MCP writes are suitable only when their schema covers the complete
 object you intend to preserve:
@@ -52,16 +57,36 @@ object you intend to preserve:
 - `team_phase_set`: useful for simple agent/command/manual definitions, but it
   stamps phase idempotency to `unknown`.
 - `team_workflow_set`: handles ID/name/description/phases/budget but can strip
-  `environment`, `workspace`, and `publication` from an existing workflow.
+  `environment`, `workspace`, and `publication` from an existing workflow:
+  it replaces the definition, rather than patching omitted fields.
+- Full Studio saves preserve existing singular workflow `environment`,
+  `workspace`, and `publication` only. They cannot author new pins and omit
+  top-level `environment_routing`/`workspaces` and phase placement fields.
+  Do not route an advanced remote/multi-repo config through this serializer.
 - Team serialization can drop `phase_mcp_bindings`; prefer least-privilege
   agent-level MCP assignments.
 
-Therefore: read before write, avoid targeted updates to workflows with opaque
-execution metadata, reload, and re-read the entire affected object. Use a
-portal-owned, versioned reconciler/release for a new workflow whose advanced
-fields the Team model cannot author; this is a code/release change, not a
-hidden MCP operation. The system PR-review assets are protected and must not
-be repurposed.
+Read before write, preserve the complete raw source through a supported trusted
+management path or a versioned reconciler, reload, and re-read the entire
+affected object. Do not write compiled `team_config_get` output back as raw
+source. With rc.52, validate a candidate through `workflow config validate
+--file - --json` before applying it; require `data.valid: true`, not just exit
+0. The system PR-review assets are protected and must not be repurposed.
+
+## Remote nodes
+
+Discover the actual tool catalogue. Dotted `animus.environment.*` tools belong
+to a trusted management MCP context; the audited public Portal has no matching
+flat tools. Do not invent `environment_*` names or substitute generic plugin
+RPC for CLI cleanup protections. When needed, use authorized host/admin CLI
+access to the same Portal runtime and project; a local laptop CLI is a different
+target. Continue available read-only diagnosis if that access is unavailable.
+
+Correlate run/status, checkpoint and lease, provider service, node image, and
+publication state before cleanup. Cancellation and direct infrastructure
+deletion have different cleanup/flush behavior. Use the
+[remote-node procedure](references/remote-nodes.md); an inventory `orphan` flag
+or missing local PID is insufficient evidence for deletion.
 
 ## Break-glass SQL
 
@@ -76,8 +101,10 @@ The minimum gate is: establish the live schema and source-of-truth behavior;
 quiesce affected dispatch; capture a durable before-image and rollback;
 perform one preconditioned, parameterized transaction under
 `pg_advisory_xact_lock(1906075)`; update every representation and cache token
-the deployed reader actually consumes; reload, re-read, and canary before
-resuming. Never use the session-scoped advisory lock through pooled
+the deployed reader actually consumes; reload, re-read, and verify the repaired
+invariant before resuming. Use an authorized canary when execution behavior
+changed; metadata-only repairs can use complete before/after verification.
+Never use the session-scoped advisory lock through pooled
 `sql_execute` connections.
 
 Do not generically repair queue leases, run journals/fences, delivery or
@@ -130,10 +157,15 @@ S3/local details may be unavailable.
   next locked runtime activation; permanent changes belong in the release
   manifest/lock.
 - `/healthz` proves liveness, not runtime readiness. Check `/readyz`, active
-  manifest state, daemon/plugin/provider health, and a canary.
+  manifest state and daemon/plugin/provider health. Use a bounded canary when
+  verifying changed execution behavior is within the requested scope; a
+  metadata-only edit does not require launching a workflow.
 - Source skill edits are not automatically live: the portal seeds a pinned
-  animus-skills git revision, which must be advanced in a release.
+  animus-skills git revision. Verify installed skill names and origins; advance
+  that pin through the authorized release path and verify after activation.
 
-Use the portal for execution only after the effective config and canary agree
-with the intended workflow. Do not mutate the live Team merely to test an
-assumption that can be checked read-only.
+Before enabling autonomous execution, verify the effective configuration and
+the intended workflow through an authorized canary. For read-only diagnosis
+or metadata edits, verify the relevant state without expanding into execution.
+Do not mutate the live Team merely to test an assumption that can be checked
+read-only.

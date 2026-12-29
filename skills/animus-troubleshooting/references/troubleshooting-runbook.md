@@ -463,34 +463,46 @@ install-deps:
 
 Read-only phases can skip worktree creation entirely with `worktree: skip`.
 
-**Environment-pinned runs (v0.7):** all phases of the run — command phases
-included — share one ephemeral broker node, so deps installed by the first
-command phase persist for the rest of the run. The failure mode shifts to
-"the run's first phase never installed them" or a node-acquisition failure
-(see the next section).
+**Environment-pinned runs (v0.7):** dependencies can persist across phases
+sharing the same remote workspace. Check whether the runner delegated the
+whole workflow, acquired a broker node, or prepared its own environment;
+do not infer the mode from a workflow pin alone. Verify acquisition and the
+first install phase before diagnosing later missing dependencies.
 
-## Environment Broker Failures (v0.7)
+## Remote Node and Broker Failures (v0.7)
 
 (v0.7-rc/portal only — not on 0.6.x local installs, where all runs are local
 and this section does not apply.)
 
-Runs pinned to an execution environment (workflow/phase `environment:`,
-`environment_routing:`) acquire one ephemeral node per run through the
-daemon-resident broker. When these runs stall or fail at phase boundaries:
+Use [node lifecycle and cleanup](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+for the rc.52 / runner 0.4.74 / Railway 0.4.33 contract. On a hosted Portal,
+also read the [Portal node procedure](../../animus-portal-operations/references/remote-nodes.md)
+to identify which management surface is actually available.
 
-1. Lease records live at
-   `~/.animus/<repo-scope>/workflow-environments/<run_id>.json` — a lease
-   with no live node means the node died out from under the run.
-2. Stale leases are cold-torn-down by the daemon's **startup reaper** —
-   `animus daemon restart` clears leaked nodes after a crash.
-3. Node acquisition is single-flight **keyed on the subject**: parallel runs
-   on the same subject share the acquire; a hung acquire blocks them all.
-4. The runner reaches the node through a private broker socket
-   (`ANIMUS_ENVIRONMENT_BROKER_*` env vars, daemon-set — if a run's exec
-   fails with broker auth/connection errors, restart the daemon rather than
-   fiddling with the vars).
-5. Teardown happens on terminal states; a run stuck non-terminal keeps its
-   node (and its cost) alive — cancel the run to release it.
+1. Correlate the workflow run ID/status with checkpoint bindings, broker
+   leases if present, provider service identity, and publication receipts.
+   A whole-run remote session may have no local runner PID or broker lease.
+2. Broker acquisition is single-flight by workflow run ID. Investigate
+   shared provider capacity or relay health when several different runs
+   stall; same-subject identity does not prove they share acquisition.
+3. Startup may adopt an exact Ready lease. Do not restart solely to destroy
+   nodes or assume a restart proves cleanup. Inspect reconciliation results.
+4. Broker auth/connection failures need socket/process/relay evidence. Keep
+   `ANIMUS_ENVIRONMENT_BROKER_*` daemon-owned; restart only when the diagnosed
+   stale process wiring requires it, then verify the retained run/handle.
+5. For authorized cancellation, use workflow control first and verify the
+   handle/provider cleanup result. Paused sessions and unpublished work may
+   intentionally retain nodes. Direct teardown/reap bypasses the handle's
+   cleanup hook and requires separate ownership/publication evidence.
+6. Default reap uses journal liveness when readable; dry-run can include
+   healthy nodes whose owner is no longer live. `--all --force` omits that
+   protection. Resolve random session-node mappings before relying on a
+   run-ID-derived ownership set; `orphan` alone is not cleanup authority.
+
+If remote routing resolves but the plugin is missing or acquisition fails,
+fix readiness; do not assume silent local fallback. If new nodes run an old
+runtime after a release, compare the effective image with the active manifest
+and the node's own version, not only the parent daemon's version.
 
 ## Reviewer Merges PRs With Failing CI
 

@@ -58,7 +58,7 @@ overrides require `allow_agent_target` and, preferably, `allowed_targets`.
 Use `phases.<target>.retry.max_attempts` for the real semantic loop bound; the
 counter belongs to the phase being re-entered. `max_attempts: 1` allows one
 re-entry (two total target executions). Rich-entry `max_rework_attempts` is not
-consumed by the rc.50 lifecycle.
+consumed by the lifecycle described here.
 
 ## Budgets
 
@@ -84,15 +84,54 @@ These are separate concepts:
 - `workspace` selects a named repository/workspace definition for those
   environment-backed runs.
 
-Environment precedence is phase override, first matching routing rule,
-workflow setting, default, then local execution. The older runner pinned by
-the CLI source manifest does not consume environment/workspace/worktree
-policy; the current portal does use environment/workspace with a compatible
-plugin. Verify by plugin version and canary.
+These declarations do not guarantee automatic checkout. The audited runner
+prepares bare nodes on these workflow paths; provide checkout command phases
+for the required repositories and working directories. The subject's
+`custom.git_repo` also supplies repository token scoping and template input.
+
+Pure environment routing precedence is phase override, first matching routing
+rule, workflow setting, default, then local execution. The daemon's initial
+broker selection has no phase or harness context and binds one environment ID
+per workflow run. A phase override cannot automatically change the substrate
+of an already acquired broker node. Verify the actual execution path before
+designing phases that appear to use different environments.
+
+`ANIMUS_ENVIRONMENT_EXEC` unset consults compiled routing; empty, `0`, `false`,
+`no`, or `off` forces local execution; another value selects an environment
+plugin. `ANIMUS_ENVIRONMENT_DELEGATE` is a separate opt-in workspace
+materialization gate; that adapter can fall back to local worktree creation on
+delegation failure. For resolved remote **execution**, a missing plugin or
+failed prepare/exec fails the run rather than silently executing locally. An
+unresolved selector can still fall back to the sole installed environment
+plugin, so distinct names alone do not prove distinct substrates.
+
+Inspect active runner/environment versions and the exact node image. The
+older runner in the CLI default-install manifest lacks behavior implemented
+by the audited portal runner. A successful config validation does not prove
+that workspace references resolve or that a remote node has the necessary
+runtime. See [remote ownership and recovery](runtime-and-lifecycle.md#remote-execution-ownership-and-recovery)
+for the three execution paths.
+
+### Portal placement authoring
 
 Portal targeted `team_workflow_set` cannot express and may strip
 `environment`, `workspace`, and `publication`; do not use it to update a
-workflow that carries those fields.
+workflow that carries those fields. CLI `workflow-set` replaces the complete
+workflow definition; omitted fields are not merged from the old definition.
+
+A full Studio save preserves existing workflow-level `environment`,
+`workspace`, and `publication` values, but cannot author new values for those
+fields. Its canonical serializer omits top-level `environment_routing`,
+top-level `workspaces`, and phase placement metadata. Full config-set replaces
+the supplied source, so even an ordinary Studio edit can lose advanced
+placement. A surviving workspace name does not mean its definition survived.
+
+Before changing advanced placement, read the authoritative full source and
+choose an authorized path that preserves all sections; compare the effective
+configuration after the write. Use the
+[Portal remote-node reference](../../animus-portal-operations/references/remote-nodes.md)
+for supported access and authoring limits. Do not substitute a full Studio
+publication for a lossless config operation without checking these fields.
 
 ## Explicit publication
 
@@ -123,9 +162,14 @@ owner:
   publication and must emit `animus.publication-receipt.v1`. A command owner
   needs JSON parsing and the expected result kind. Manual phases cannot own it.
 
-`cleanup` is `retain` or `after_remote_verified`. Failure, auth denial,
-unknown remote state, or stale generation must retain the environment and
-recovery state. Never clean merely because local process execution succeeded.
+`cleanup` is `retain` or `after_remote_verified`. Treat failure, auth denial,
+unknown remote state, or stale generation as requiring publication recovery
+before operator deletion. Never infer that cleanup is safe merely because a
+local process succeeded. Actual retention depends on the execution owner and
+status; a separate terminal sweep may later remove a recorded node. Inspect
+the durable receipt, recovery ref, and node binding rather than promising
+indefinite retention. See
+[remote ownership and recovery](runtime-and-lifecycle.md#remote-execution-ownership-and-recovery).
 
 The publication contract proves the fenced head; it does not name a phase
 output containing “the tested head.” For exact-test provenance, have the test
@@ -134,9 +178,9 @@ after review that requires current clean HEAD/tree to equal those values. Put
 no write-capable phase between that gate and runner publication, and canary the
 runner/fence behavior.
 
-Publication enforcement is runner-version dependent. Portal runner 0.4.71
-supports the contract; the older runner in the CLI rc.50 default manifest does
-not. On an older deployment, use explicit agent/command publish and verify
+Publication enforcement is runner-version dependent. Audited portal runner
+0.4.74 supports the contract; the older runner in the CLI rc.52 default manifest
+does not. On an older deployment, use explicit agent/command publish and verify
 phases, each with least privilege and a durable effect receipt.
 
 Do not equate workflow success, publication success, PR merge, deployment,

@@ -3,7 +3,7 @@ name: animus-troubleshooting
 description: Diagnose and repair Animus failures across daemon startup, providers, plugins, workflows, queues, subjects, schedules, permissions, worktrees, environments, and publication. Use when a concrete symptom or failed operation needs root-cause analysis; use the narrower operations skill for routine, healthy-system commands.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Animus Troubleshooting
@@ -23,6 +23,8 @@ symptom; read only the matching section:
 - queue, subject, schedule, or trigger symptoms: their matching sections;
 - PR/merge/publication ambiguity: **PR Issues** and **Tasks Marked Done But PR
   Never Merged**;
+- remote execution, leaked nodes, or missing local runner PIDs:
+  **Remote Node and Broker Failures**;
 - permissions, MCP OAuth, disk, plugin drift, worktrees, environments, config
   reload, retry loops, or parallel conflicts: the named later sections.
 
@@ -52,6 +54,10 @@ symptom; read only the matching section:
 - Do not broaden cleanup or kill processes until their exact scope and owner
   are established.
 - Preserve failed-run evidence until the incident is understood.
+- A deployment-state `orphan` flag, absent local PID, or daemon restart does
+  not establish that a remote node is unowned or safe to delete. Use the
+  [node lifecycle reference](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+  before choosing cancellation, reattachment, or residual cleanup.
 
 Route routine lifecycle commands to `animus-daemon-operations`, read-only
 evidence gathering to `animus-observability`, provider/model readiness to

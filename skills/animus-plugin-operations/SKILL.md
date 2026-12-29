@@ -3,7 +3,7 @@ name: animus-plugin-operations
 description: Install, inspect, update, lock, sign, scaffold, or troubleshoot an Animus STDIO plugin across provider, subject backend, trigger, transport, workflow runner, queue, and log-storage roles. Use for one plugin or plugin runtime health; use animus-flavor-operations for curated bundles and animus-supply-chain-security for trust or tamper policy.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Plugin Operations
@@ -16,6 +16,14 @@ storage. Daemon preflight requires: `at_least_one_provider`,
 kernel no longer parses workflow YAML in the runtime load path),
 `workflow_runner`, and `queue`. The `environment` kind (v0.7-rc/portal
 only, e.g. `animus-environment-railway`) is optional at preflight.
+
+Optional at preflight does not mean optional for a run that resolves to a
+remote environment: missing plugin/prepare/exec fails rather than silently
+running locally. Match the environment plugin, runner, and actual node-image
+runtime when diagnosing compatibility. Use
+[environment operations](../animus-environment-operations/SKILL.md) for node
+inventory, lifecycle ownership, and cleanup; updating a parent plugin alone
+does not establish the runtime shipped inside a node image.
 
 **Multi-kind plugins (v0.7-rc/portal only):** a manifest can declare
 `plugin_kinds` (secondary kinds) + `kind_capabilities`, and every role

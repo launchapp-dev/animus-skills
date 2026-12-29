@@ -3,7 +3,7 @@ name: animus-cost-operations
 description: Inspect Animus token and USD spend, attribute cost to providers, models, runs, or phases, and operate workflow and fleet budget caps. Use for cost reports, `budget:` blocks, breach diagnosis, paused-for-budget workflows, or `animus cost` commands; use animus-model-operations for model readiness or routing unrelated to spend.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Cost Operations
@@ -198,6 +198,17 @@ On the local serve surface:
 The portal additionally exposes `cost_summary` (flat-named) on its own MCP
 surface. On the rc/portal line a latched fleet-cap breach flips daemon
 health to Degraded with `dispatch_paused` / `daily_cap_exceeded`.
+
+## Remote infrastructure costs
+
+Do not assume token/USD usage totals or model-budget enforcement account for
+provider infrastructure billing. Pausing dispatch or a workflow does not
+prove its remote node was deleted; retained sessions or unpublished work can
+continue using infrastructure. Correlate provider service lifetime with the
+run, checkpoint/lease, and publication state. Use
+[node lifecycle and cleanup](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+for authorized cancellation and residual cleanup; verify service removal
+instead of inferring it from a terminal run or a zero model-spend report.
 
 ## Related skills
 

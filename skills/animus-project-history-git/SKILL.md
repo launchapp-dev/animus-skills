@@ -3,7 +3,7 @@ name: animus-project-history-git
 description: Inspect Animus execution history, Git repository and worktree state, repo-scope resolution, and destructive-operation approval records. Use for post-run forensics, worktree housekeeping, history cleanup, or approval round-trips; use animus-observability for live runtime evidence and animus-environment-operations for remote coder nodes.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # History, Git Inspection, and Approvals
@@ -75,9 +75,12 @@ wraps those operations.
 
 v0.7 note: worktree pruning covers **locally managed** task worktrees.
 Runs pinned to an execution environment materialize their workspaces inside
-ephemeral remote nodes instead — those are torn down by the environment
-broker (lease records under
-`~/.animus/<repo-scope>/workflow-environments/`), not by `worktree prune`.
+remote nodes instead. Whole-run sessions, broker leases, and runner-owned
+environments have different lifecycle owners; `worktree prune` does not
+release them. Correlate run/checkpoint/lease/provider identity and publication
+state before reclaiming a node. History deletion also does not establish
+provider teardown. Use [node lifecycle and cleanup](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+for the appropriate cancellation, retention, or residual-cleanup path.
 
 `animus doctor --fix --yes` additionally removes orphan worktrees
 (`git worktree remove --force`) as part of its remediations.

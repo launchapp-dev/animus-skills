@@ -3,7 +3,7 @@ name: animus-mcp-tools
 description: Select and call the correct Animus MCP tool across local dotted names and hosted Portal flat names, including exact parameters, pagination, batch behavior, and structured remediation. Use when an operation needs a precise MCP tool contract; use the domain operations skill for higher-level procedure or policy.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # MCP Tools
@@ -33,7 +33,9 @@ for the portal-only families.
 
 - Prefer the MCP tool that performs the mutation directly instead of shelling out to `animus`.
 - Treat destructive tools as explicit actions and pass the required confirmation fields when calling them.
-- Every tool accepts optional `project_root` unless noted otherwise.
+- Dotted management tools commonly accept `project_root`; Portal wrappers
+  usually bind their own project. Use the connected schema, not a universal
+  parameter assumption.
 - Actor-bound workflow MCP intentionally exposes fewer tools than a trusted
   management server; agents must not assume run/control/config/global access.
 - Tasks and requirements use `animus.subject.*`; the old `animus.task.*` and `animus.requirements.*` families were removed.
@@ -58,7 +60,13 @@ for the portal-only families.
 - Use `animus.logs.*` for daemon/log-storage-backed log tailing.
 - Use `animus.daemon.*` for scheduler runtime state; `animus.daemon.observe` is the merged events+logs front-door.
 - Use `animus.cost.decisions` to list recorded budget-cap breaches; `animus.budget.get` / `animus.budget.set` read and set the fleet daily spend cap (`budget.*` is v0.7-rc/portal only — not on 0.6.x local installs).
-- Use `animus.environment.*` (`list`, `get`, `teardown`, `reap`) to inspect and reap environment-plugin run nodes; `reap` defaults to dead-only (v0.7-rc.26+/portal only — not on 0.6.x local installs).
+- Use `animus.environment.*` (`list`, `get`, `teardown`, `reap`) only when
+  exposed by a trusted management MCP context. These are not public Portal
+  flat names and are excluded from actor-bound workflow tools. In rc.52,
+  default reap consults journal ownership and can remove healthy unowned
+  nodes after the plugin's grace period; `all` omits that live-run set.
+  Read [environment management contracts](references/environment-management.md)
+  before cleanup.
 - Use `animus.agent.ask` or `animus.agent.request_approval` to escalate to a human; block mode parks until answered or timed out, suspend mode (default on workflow-pinned servers) pauses the workflow and returns immediately.
 - Use `animus.interactions.*` to read and answer the escalation inbox (requires `animus mcp serve --management`).
 - Use `animus.skill.*` to list, resolve, search, or author project- or user-scoped skills.

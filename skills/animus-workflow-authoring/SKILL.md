@@ -3,16 +3,17 @@ name: animus-workflow-authoring
 description: Design, write, review, or repair Animus workflow configuration for local CLI projects or the hosted Portal, including agents, phases, routing, retries, evaluations, environments, publication, schedules, and triggers. Use when authoring the executable state machine; use animus-workflow-patterns to choose a production pattern and animus-portal-operations for hosted mutation mechanics.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Animus Workflow Authoring
 
 Author against the effective deployment, not the schema alone. Animus is a
-kernel plus independently versioned plugins; a field can parse in the rc.50
-CLI while an older workflow runner does not execute it. The hosted portal
-currently pairs rc.50 with a newer runner than the CLI repository's default
-install manifest.
+kernel plus independently versioned plugins; a field can parse in the CLI
+while an older workflow runner does not execute it. The 2026-09-23 audit
+verified portal CLI rc.52, runner 0.4.74, and Railway environment 0.4.33.
+Recheck the target deployment and node image; the parent runtime version
+does not establish the runtime inside a remote node.
 
 ## Start here
 
@@ -24,6 +25,9 @@ install manifest.
      do not treat image YAML as the live team.
    - Inspect kernel, workflow-runner, provider, environment, queue, and config
      source health before relying on optional behavior.
+   - For remote work, identify whether execution uses a whole-run remote
+     session, a daemon broker lease, or a runner-owned node. Preserve placement
+     and publication fields through the chosen authoring surface.
 2. Model one bounded unit of work: one qualified subject, one queue lease or
    idempotent direct launch, one workflow state machine, and one independently
    verifiable terminal outcome.
@@ -95,7 +99,9 @@ defaults for authorization.
   patterns.
 - When operating the hosted service, also read
   [animus-portal-operations](../animus-portal-operations/SKILL.md); its Team
-  authoring surfaces do not round-trip every kernel field.
+  authoring surfaces do not round-trip every kernel field. For remote
+  authoring and run-to-node inspection, read its
+  [remote-node reference](../animus-portal-operations/references/remote-nodes.md).
 
 ## Validation and rollout
 
@@ -110,13 +116,29 @@ animus plugin status
 animus daemon preflight
 ```
 
+For a candidate canonical `WorkflowConfig` JSON or YAML document, rc.52 also
+supports `animus --json workflow config validate --file candidate.json` (use
+`--file -` for stdin). This path does not load or mutate live configuration.
+Require the JSON envelope's `data.valid` to be `true`; invalid candidates can
+still exit zero. Then inspect the compiled/effective source: candidate
+validation alone does not prove placement support or node readiness.
+
 Use `animus workflow prompt render` where the installed CLI exposes it. A
 successful parse proves shape, not runner enforcement. Treat warnings as
-evidence to investigate, not as a definitive capability report: the rc.50 CLI
-validator and a newer portal runner can disagree.
+evidence to investigate, not as a definitive capability report: the CLI
+validator and the independently released runner can disagree.
 
-For the portal, re-read `team_config_get` after publication/reload, verify
-provider capacity and daemon readiness, enqueue one disposable canary, and
-check its journaled phase decisions plus terminal publication/effect receipt.
+Before a Portal write, check the
+[placement round-trip limits](references/top-level-and-routing.md#portal-placement-authoring).
+Neither targeted workflow updates nor full Studio saves preserve every
+advanced field. After an authorized publication/reload, re-read
+`team_config_get` and compare the complete affected source/effective state.
+A metadata-only change, such as a display-name rename, can be verified without
+launching a workflow. When execution behavior changes and rollout/testing is
+within the user's request, verify readiness and run a bounded canary; inspect
+its journaled decisions, node/runtime identity, publication/effect receipt, and
+cleanup outcome. Otherwise report execution as unverified. Use the
+[node lifecycle procedure](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+when adoption, cancellation, or retained publication work is involved.
 Do not enable an autonomous trigger until the canary proves the exact deployed
 path.

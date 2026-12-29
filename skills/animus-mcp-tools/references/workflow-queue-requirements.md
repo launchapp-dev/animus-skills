@@ -56,6 +56,18 @@ into the source). For single-entity edits prefer the entity verbs
 model and validate before writing. `config.agent-set` manages agent
 *definitions* — it does not collide with the runtime `animus.agent.*` tools.
 
+`config.workflow-set` replaces the selected full definition; its read-modify-
+write preserves other entities, not omitted fields within that definition.
+Preserve environment/workspace/publication and any other fields on the target.
+Portal `team_workflow_set` is narrower and cannot carry all of them.
+
+The rc.52 CLI additionally validates a candidate without applying it:
+`animus workflow config validate --file - --json` with the candidate JSON on
+stdin (or a filename in place of `-`). Inspect the envelope and require
+`data.valid: true`; exit 0 alone is insufficient. The rc.52 dotted MCP
+`animus.workflow.config.validate` still takes `project_root` and validates
+current config; do not invent a `file` parameter for that tool.
+
 ## Queue tools
 
 | Tool | Key parameters |

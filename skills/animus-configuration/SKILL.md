@@ -3,7 +3,7 @@ name: animus-configuration
 description: Locate and reason about Animus configuration sources, precedence, environment variables, secrets, daemon settings, plugin scope, and runtime state paths. Use when determining where a setting comes from or where state is stored; use animus-workflow-authoring for workflow design and animus-portal-operations for hosted Team mutations.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
 # Animus Configuration
@@ -30,7 +30,9 @@ for the section needed by the request:
   scope—not necessarily the current directory.
 - In animus-launchapp, Postgres Team config is canonical after first boot;
   image YAML is only seed/release material. Use `animus-portal-operations`
-  before mutating it.
+  before mutating it. A Studio save preserves existing workflow pins but can
+  omit top-level routing/workspaces and phase placement. Compare the whole
+  affected configuration, not only the workflow being edited.
 - `animus.toml` and the plugin lock describe reproducible installed components;
   ad-hoc runtime plugin changes are not automatically permanent deployment
   configuration.
@@ -38,6 +40,11 @@ for the section needed by the request:
   files. Inspect the process environment without printing secrets.
 - A successful config parse proves shape, not that the deployed plugin or
   workflow runner enforces every field.
+
+For remote placement and node-image overrides, use the
+[environment lifecycle reference](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+and [Portal node procedure](../animus-portal-operations/references/remote-nodes.md).
+The parent kernel version does not establish the runtime inside a node image.
 
 ## Safe configuration workflow
 

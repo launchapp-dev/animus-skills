@@ -15,6 +15,10 @@ preflight -> implement -> deterministic checks -> review/evals
 
 - Preflight provider auth/capacity, repo/base/head reservation, required
   tools, secrets, and environment readiness before spending model tokens.
+- For remote coding, record the workflow run ID, execution owner, node handle,
+  and image/runtime identity. Preserve routing/workspace/publication fields
+  through the authoring surface; a full Studio save is not lossless for
+  advanced placement.
 - The implementation phase declares `writes_files`; add `requires_commit`
   only if the publication path requires a commit.
 - Install dependencies only when the repository requires it; use its package
@@ -95,12 +99,24 @@ Before retrying, classify the failure:
 
 - semantic `rework`: actor can improve the output
 - deterministic `fail`: input/invariant says stop
-- infrastructure: repair provider/plugin/environment and resume or relaunch
+- infrastructure: repair provider/plugin/environment, then inspect the existing
+  run's fence and durable node binding before choosing resume or a new run
 - stale generation: abandon the old owner
 - ambiguous side effect: reconcile externally before replay
 
+Restart may adopt an exact recorded broker lease or reattach retained
+publication work. Do not allocate a replacement merely because the local
+runner disappeared, or delete a node merely because the run is terminal.
+Use the
+[node lifecycle procedure](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+to reconcile ownership/publication, cancel through the owning workflow when
+authorized, and preview residual cleanup with the journal-derived live-run
+set. `reap --all --force` omits that protection and is not routine cleanup.
+
 Production readiness requires a canary with the exact workflow, subject kind,
-provider/capacity path, environment, tools, and publication/effect boundary.
+provider/capacity path, environment, node image/runtime, tools, and
+publication/effect boundary, including verified cleanup or intentional
+retention.
 Monitor journaled decisions and receipts. Transcripts and artifacts are
 diagnostic aids, not the sole source of truth.
 

@@ -15,7 +15,7 @@ name: animus-example
 description: Explain what the skill does. Use when the request has a specific trigger; name the neighboring skill for the nearest exclusion.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 ```
 
@@ -27,6 +27,11 @@ Rules:
   the skill from its closest neighbors instead of adding a keyword dump.
 - `metadata` values are strings. Do not restore the historical top-level
   `user_invocable`, `auto_invoke`, or `animus_version` keys.
+- `metadata.animus-version` names an explicit source-audited CLI version;
+  avoid floating values such as `latest` or `main`. A focused audit may update
+  relevant skills while other skills retain their previous baseline. Record
+  independently versioned runner/plugin and Portal source baselines beside
+  the guidance that depends on them; a CLI version is not deployment proof.
 - Do not add harness-specific fields such as `disable-model-invocation`,
   `user-invocable`, `paths`, `context`, or UI colors to the shared frontmatter.
   Some clients ignore them, while others reject them.

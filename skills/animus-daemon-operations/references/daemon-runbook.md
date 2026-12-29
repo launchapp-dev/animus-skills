@@ -347,9 +347,20 @@ posture via `animus daemon health`'s `budget_enforcement` section
 (`daily_cap.dispatch_paused` / `daily_cap.exceeded`) instead.
 
 **Restart recovery (v0.6.27+):** with a durable `workflow_journal` backend
-installed, the boot reconcile RESUMES in-flight runs from the journal after
-a restart/redeploy instead of cancelling them (kill-switch
-`ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME=1`).
+installed, boot reconciliation can resume eligible in-flight runs after a
+restart/redeploy (kill-switch `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME=1`).
+For rc.52 remote execution, inspect durable handles before assuming a missing
+local PID means the run died. Broker startup can adopt an exact Ready lease
+claimed by a Running checkpoint. Unclaimed complete handles are torn down;
+failed cleanup remains retryable. Whole-run remote sessions use checkpoint
+bindings and can reattach independently of a broker lease.
+
+The daemon also sweeps confirmed terminal handles after a grace period; it
+does not need a restart for every cleanup. Restart is neither workflow
+cancellation nor proof a provider service was removed. After maintenance,
+verify journal progress, handle ownership, and the actual node image/runtime
+as appropriate. See [node lifecycle and cleanup](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
+and the [Portal procedure](../../animus-portal-operations/references/remote-nodes.md).
 
 ## Kill-Switches
 

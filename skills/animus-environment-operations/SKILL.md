@@ -1,168 +1,120 @@
 ---
 name: animus-environment-operations
-description: Operate Animus execution environments, coder nodes, broker leases, workflow or phase `environment:` pinning, `environment_routing:`, and multi-repository `workspaces:`. Use when routing work to remote execution, diagnosing node acquisition or teardown, or authoring multi-repo runs; use animus-project-history-git for ordinary local worktree inspection.
+description: Operate Animus remote execution environments and ephemeral nodes, including routing, run leases, inspection, recovery, cleanup, and multi-repository configuration. Use for node lifecycle or environment routing work; use animus-project-history-git for ordinary local worktree inspection.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.52"
 ---
 
-# Execution Environments (v0.7)
+# Execution environments
 
-**Version gate: this entire surface requires a v0.7.0-rc install** (including
-the Portal's current rc.50 line). None of it — the `environment` plugin kind, the
-YAML surfaces, the broker, or the `animus environment` command group —
-exists on 0.6.x local installs.
+Audited against CLI **v0.7.0-rc.52**, workflow-runner **v0.4.74**, and Railway
+environment plugin **v0.4.33**. Check the installed runtime and node image when
+operating another deployment; these are source baselines, not a claim about its
+live versions. This surface requires v0.7; it is absent from v0.6.x.
 
-v0.7 adds an `environment` plugin kind: instead of local worktrees, a
-workflow run can execute inside an ephemeral remote node the environment
-plugin provisions (a "coder node" — e.g. a per-run Railway container from
-`animus-environment-railway`). The role is **optional at daemon preflight**
-— with no environment plugin installed, everything runs locally and the
-classic worktree model applies unchanged.
+For hosted access and Portal-specific limitations, read
+[Portal remote nodes](../animus-portal-operations/references/remote-nodes.md).
+For acquisition failures, crash recovery, cancellation, or cleanup, read
+[node lifecycle and cleanup](references/node-lifecycle-and-cleanup.md).
 
-## The three YAML surfaces
+## Choose the execution path
+
+Identify which path owns the node before reasoning about its leases or teardown:
+
+- **Whole-workflow session:** a full run selects a plugin advertising
+  `environment/exec_session`; the remote node runs its own Animus and journals
+  home. This branch precedes broker acquisition. A single-phase run skips it.
+- **Daemon broker:** the runner receives all four `ANIMUS_ENVIRONMENT_BROKER_*`
+  variables, acquires a shared node, and leaves its lifecycle to the daemon.
+  Single-flight acquisition keys on the **workflow run ID**, with a subject ID
+  fallback only for legacy callers.
+- **Runner-owned node:** a remote run without those paths prepares its own node
+  and controls cleanup, including retention required by publication.
+
+See the [runner's path selection](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_execute.rs#L486)
+and [broker registration](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/process_manager.rs#L723).
+
+## Routing and repository configuration
+
+The pure resolver's precedence is: phase `environment:` → first matching
+`environment_routing.rules` entry → workflow `environment:` → routing default →
+local. Rule kind/harness predicates are ANDed; an unset predicate is a wildcard.
+`local` and `worktree` mean host execution.
 
 ```yaml
-workspaces:                     # named multi-repo checkout sets
+workspaces:
   platform:
     repos:
       - url: https://github.com/acme/api
-        name: api               # checkout subdir; defaults to last URL segment
+        name: api
         git_ref: main
-        primary: true           # default cwd; first entry wins if none marked
+        primary: true
       - url: https://github.com/acme/web
+        name: web
 
 environment_routing:
-  default: railway              # env plugin id when nothing more specific matches
+  default: local
   rules:
-    - match: { kind: task, harness: claude }   # ANDed; unset = wildcard; all-unset = catch-all
-      environment: railway
-      spec: { size: large }     # opaque map merged into the compiled EnvironmentSpec
+    - match: { kind: task }
+      environment: animus-environment-railway
 
 workflows:
   - id: platform-delivery
-    environment: railway        # workflow-level pin (honored by daemon rc.16+)
+    environment: animus-environment-railway
     workspace: platform
-    phases:
-      - implementation
-      - heavy-test:
-          environment: railway-xl   # phase-level override
+    phases: [checkout, implementation, test]
 ```
 
-**Resolution precedence** (first hit wins): phase `environment:` → first
-matching `environment_routing.rules` entry → workflow `environment:` →
-`environment_routing.default` → none (local execution).
+These are configuration fields, not a guarantee of automatic checkout. Runner
+v0.4.74 prepares bare nodes on the audited workflow paths; use checkout command
+phases to clone the required repos and select their working directories. The
+subject's `custom.git_repo` also supplies the target repository for token scoping
+and workflow templates. Workspace declarations do not create local checkouts.
 
-`workspaces:` is **inert without an environment plugin** — declaring it
-changes nothing for local runs. Single-repo runs without a `workspace:` can
-still resolve their repo from the subject's `custom` bag
-(`{{git_repo}}`, workflow-runner v0.4.34+; set via
-`animus subject update --data '{"git_repo": "..."}'`).
+The broker and whole-run selection resolve at workflow scope without a phase or
+harness. Do not promise that a phase pin switches a shared node to another
+environment, or that a harness-only rule engages the broker. Once bound, a broker
+run rejects a different environment ID. Routing-rule `spec` handling also varies
+by path; inspect the actual prepare spec before relying on a resource/image
+override. Sources: [resolver](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-config/src/workflow_config/environment_routing.rs#L27),
+[bare-node preparation](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/phase_environment.rs#L360).
 
-## The cross-phase environment broker
+`ANIMUS_ENVIRONMENT_EXEC` unset **uses configured routing**; falsy values force
+local execution; another value selects an environment ID. Separately,
+`ANIMUS_ENVIRONMENT_DELEGATE` opts into workspace materialization delegation.
+Do not hand-set daemon broker connection variables. A resolved remote environment
+with a missing plugin or failed prepare/exec fails the run; it does not silently
+fall back to the host. Without a remote route, ordinary local behavior remains.
 
-When a run resolves to an environment, the daemon-resident
-**EnvironmentBroker** owns the node lifecycle:
+## Node management surface
 
-- **One node per workflow run.** Every phase — agent AND command phases
-  (runner v0.4.33+) — executes in the same node, so state (installed deps,
-  build artifacts, checkouts) persists across phases of the run.
-- **Acquisition is single-flight, keyed on the subject** — parallel runs on
-  the same subject share the acquire rather than racing to provision
-  duplicate nodes.
-- **Exec is proxied** from the runner to the node over a private local
-  socket with bearer auth; the daemon sets `ANIMUS_ENVIRONMENT_BROKER_*`
-  env vars on the runner (not user-configurable).
-- **Durable leases** are recorded at
-  `~/.animus/<repo-scope>/workflow-environments/<run_id>.json`.
-- **Teardown** happens on terminal run states; a **startup reaper**
-  cold-tears-down stale leases when the daemon boots (so `animus daemon
-  restart` cleans up nodes leaked by a crash).
-- `environment/prepare` gets its own generous RPC timeout (node cold-start
-  is minutes, not seconds); the environment host is pinned across
-  prepare/exec/teardown.
-
-Gating env vars (kernel-side, default off — the broker path on portal
-deployments enables what it needs): `ANIMUS_ENVIRONMENT_DELEGATE`
-(worktree materialization delegated to the env plugin),
-`ANIMUS_ENVIRONMENT_EXEC` (agent exec routed through resolved environment
-plugins; once resolved there is no silent local fallback).
-
-## animus-environment-railway (reference plugin)
-
-Provisions ephemeral per-run Railway containers from a run-image, relayed
-over an outbound WebSocket to an in-plugin RelayServer, deleted on teardown.
-Operationally notable:
-
-- **GitHub App token minting** (v0.3.0+): nodes push branches and open PRs
-  as the GitHub App with repo-scoped, short-lived tokens — no long-lived
-  PATs inside nodes.
-- **Central Claude token refresh** (v0.4.0+): nodes never rotate shared
-  credentials; the plugin refreshes centrally and injects fresh tokens.
-- In-node claude runs use bypassPermissions (runner v0.4.35+); codex runs
-  disable the bwrap sandbox inside nodes (runner v0.4.38).
-
-## Node management: `animus environment` (rc.26+)
-
-Direct node inspection and cleanup through the installed environment
-plugin's node-management surface (`environment/list` · `/get` ·
-`/teardown_node` · `/reap`):
+Use an explicit project root for CLI operations:
 
 ```bash
-animus environment list                     # managed nodes: state + orphan flag
-animus environment get <ID>                 # one node by substrate id or name (e.g. animus-run-*)
-animus environment teardown <ID>            # destroy one node (idempotent)
-animus environment reap                     # reap dead (FAILED/CRASHED) nodes only
-animus environment reap --dry-run           # report what WOULD be reaped
-animus environment reap --older-than-secs 3600
-animus environment reap --all --force       # also reap healthy nodes with no live owning run
+animus --project-root /path/to/project environment list
+animus --project-root /path/to/project environment get NODE_ID
+animus --project-root /path/to/project environment reap --dry-run
+animus --project-root /path/to/project environment reap --older-than-secs 3600 --dry-run
 ```
 
-`--all` requires `--force` (guards against a process with no liveness view
-treating every node as an orphan). All verbs take `--environment <PLUGIN>`
-to target a specific plugin; it defaults to the sole installed environment
-plugin. Matching MCP tools: `animus.environment.{list,get,teardown,reap}`.
+All verbs accept `--environment PLUGIN`. Selection uses an exact plugin name,
+then falls back to the sole installed environment plugin even for an unrecognized
+explicit ID; multiple unmatched candidates fail. Inspect the returned
+`environment` field rather than assuming an alias identifies a separate substrate.
 
-## Patterns
+CLI MCP names are `animus.environment.{list,get,teardown,reap}`. They are
+**management-only**: node operations lack actor/tenant partitioning and are removed
+from an actor-bound CLI MCP server. Do not infer equivalent Portal tools from these
+names; use live Portal discovery and its documented management path. Source:
+[CLI MCP contract](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/docs/reference/mcp-tools.md#L230).
 
-- **Heavy pipeline**: workflow-level `environment:` + one `install-deps`
-  command phase first — deps persist for the whole run (contrast the local
-  model where every run's worktree starts bare).
-- **Multi-repo change**: `workspaces:` with the primary repo marked;
-  phases `cd` between checkout subdirs by name.
-- **Selective routing**: `environment_routing.rules` matched on subject
-  `kind` — route `task` runs to nodes while `blog`/content runs stay local.
+Default reap consults journal ownership and can remove healthy leftovers, not
+just dead nodes. `--all --force` bypasses that journal protection. Read the cleanup
+reference before applying either a reap or `environment teardown NODE_ID`;
+workflow cancellation and raw node deletion have different effects on retained
+work and cleanup hooks.
 
-## Troubleshooting
-
-1. **Run stalls at a phase boundary**: first grep the daemon log for a
-   `runner-exit` diagnostic (rc.25+ — emitted when a dispatched runner
-   process dies, with exit code, signal, duration, and a stderr tail). Then
-   check the lease file exists for the run id and compare against
-   `animus environment list` — a lease whose node shows dead/orphaned means
-   the node died: `animus environment teardown <node>` (or `reap`), then
-   cancel the run and re-dispatch. Note the orphan sweep no longer reaps
-   in-flight delegated runs (rc.24), so a live remote run won't be killed
-   under you mid-stall.
-2. **Leaked nodes after a daemon crash**: `animus environment reap`
-   (`--dry-run` first; `--all --force` for healthy orphans) reaps directly;
-   `animus daemon restart` also works — the startup reaper reconciles
-   `workflow-environments/` leases.
-3. **Broker auth/connection errors in run output**: the daemon-set
-   `ANIMUS_ENVIRONMENT_BROKER_*` wiring is stale — restart the daemon; do
-   not hand-set those vars.
-4. **Hung acquisition blocks several runs**: acquisition is keyed on the
-   subject — one stuck provision holds every parallel run on that subject.
-   Look at the environment plugin's logs (`animus logs tail --plugin
-   animus-environment-railway`).
-5. **`workspaces:` seems ignored**: no environment plugin resolved — check
-   the precedence chain and that the plugin is installed
-   (`animus plugin list`).
-6. **Cost**: a non-terminal run keeps its node alive; cancel abandoned runs
-   to release nodes, and use `animus environment list` / `reap
-   --older-than-secs` to find and clear long-lived leftovers.
-
-Cross-references: animus-workflow-authoring (YAML field tables),
-animus-workflow-patterns (environment-pinned pipeline pattern),
-animus-troubleshooting (broker failure triage), animus-configuration
-(state layout + env vars).
+Related skills: animus-workflow-authoring for YAML, animus-observability for run
+evidence, animus-troubleshooting for cross-component failures, and
+animus-configuration for runtime state and configuration sources.
