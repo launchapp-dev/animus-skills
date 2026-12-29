@@ -3,15 +3,16 @@ name: animus-workflow-authoring
 description: Design, write, review, or repair Animus workflow configuration for local CLI projects or the hosted Portal, including agents, phases, routing, retries, evaluations, environments, publication, schedules, and triggers. Use when authoring the executable state machine; use animus-workflow-patterns to choose a production pattern and animus-portal-operations for hosted mutation mechanics.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Workflow Authoring
 
 Author against the effective deployment, not the schema alone. Animus is a
 kernel plus independently versioned plugins; a field can parse in the CLI
-while an older workflow runner does not execute it. The 2026-09-23 audit
-verified portal CLI rc.52, runner 0.4.74, and Railway environment 0.4.33.
+while a plugin drops or ignores it. The baseline here is CLI rc.55, which
+installs runner 0.4.74 and config source `animus-config-yaml` 0.1.0 by default,
+plus Railway environment 0.4.33 for remote nodes.
 Recheck the target deployment and node image; the parent runtime version
 does not establish the runtime inside a remote node.
 
@@ -34,7 +35,9 @@ does not establish the runtime inside a remote node.
 3. Give every phase a single responsibility. Use command phases for
    deterministic checks/transforms, agent phases for judgment or generative
    work, and manual phases for real human authority.
-4. Make permissions explicit. `writes_files: true` permits repository edits;
+4. Make permissions explicit. An agent phase with a custom ID and no
+   `capabilities` block is write-capable and commits its changes, so give every
+   read-only one `writes_files: false`. `writes_files: true` permits edits;
    `mutates_state: true` alone explicitly does not. Add
    `requires_commit: true` only when a commit is part of the phase contract.
 5. Route structured decisions deliberately. Bound every cycle on the rework
@@ -53,6 +56,8 @@ does not establish the runtime inside a remote node.
 Use provider/model values advertised by the deployment; these are examples.
 
 ```yaml
+tools_allowlist: [git, npm]   # required, even with no command phases
+
 agents:
   implementer:
     tool: codex
@@ -73,11 +78,20 @@ workflows:
     phases: [sample-implementation]
 ```
 
+`tools_allowlist` must be non-empty and contain every command-phase `program`.
+Without it `config compile` still passes, but `config validate` reports
+`valid: false` and the runner fails its phases.
+
 Phase IDs share a global definition map. Namespace physical IDs by workflow
 or domain (`billing-implement`, `billing-test`) instead of reusing generic
 names across independently managed portal workflows. Exact legacy names such
 as `implementation` receive compatibility defaults; never depend on those
 defaults for authorization.
+
+Some names are reserved for coding: a workflow ref of `coding` or `coding-*`,
+or any phase ID starting with `code-` (including `code-review`), makes the
+runner require `git_repo` and `git_ref` on the subject. Without them the run
+fails before its first phase.
 
 ## Choose the relevant reference
 
@@ -108,20 +122,27 @@ defaults for authorization.
 For a local CLI source:
 
 ```bash
-animus workflow config validate
+animus --json workflow config validate | jq -e '.data.valid'   # exits 0 even when invalid
 animus workflow config compile
+animus --json workflow config get      # confirm no field was dropped
 animus workflow definitions list
 animus workflow phases list
 animus plugin status
 animus daemon preflight
 ```
 
-For a candidate canonical `WorkflowConfig` JSON or YAML document, rc.52 also
+The default local config source silently drops some fields, including
+`environment` and `publication`; see the
+[local YAML limit](references/top-level-and-routing.md#local-yaml-limit).
+
+For a candidate canonical `WorkflowConfig` JSON or YAML document, the CLI also
 supports `animus --json workflow config validate --file candidate.json` (use
-`--file -` for stdin). This path does not load or mutate live configuration.
-Require the JSON envelope's `data.valid` to be `true`; invalid candidates can
-still exit zero. Then inspect the compiled/effective source: candidate
-validation alone does not prove placement support or node readiness.
+`--file -` for stdin). This path does not load or mutate live configuration. It
+accepts only the canonical shape (`phase_definitions`, `agent_profiles`), not
+authored `agents:`/`phases:` YAML, and does not check `tools_allowlist` or
+`publication`. Require `data.valid` to be `true` here too. Then inspect the
+compiled/effective source: candidate validation alone does not prove placement
+support or node readiness.
 
 Use `animus workflow prompt render` where the installed CLI exposes it. A
 successful parse proves shape, not runner enforcement. Treat warnings as

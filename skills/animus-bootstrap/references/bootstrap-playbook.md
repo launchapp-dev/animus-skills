@@ -106,6 +106,8 @@ See `../animus-workflow-patterns/SKILL.md` "AGENT_PRINCIPLES.md — Stable Promp
 
 Write to `.animus/workflows/agents.yaml`. Always include the conductor; include specialists based on Phase 1's work character.
 
+The YAML in Phases 5–9 validates as a set. If you drop or rename an agent, phase, workflow, or MCP server, update everything that references it: one dangling reference makes the entire config invalid.
+
 ```yaml
 agents:
   conductor:
@@ -140,7 +142,7 @@ agents:
   scanner:        { model: claude-haiku-4-5,  tool: claude, mcp_servers: ["animus", "package-version"] }
   syncer:         { model: claude-sonnet-4-6, tool: claude, mcp_servers: ["animus"] }       # for fleet/parity work
   implementer-codex: { model: gpt-5.5, tool: codex, mcp_servers: ["animus"] }              # second-opinion impl
-  product-owner-codex: { model: gpt-5.5, tool: codex, ... }                                # for dual-brain conductor
+  product-owner-codex: { model: gpt-5.5, tool: codex, mcp_servers: ["animus"] }            # for dual-brain conductor
   cloud-tester:   { model: claude-sonnet-4-6, tool: claude, mcp_servers: ["animus", "playwright"] }  # for deploy verify
 ```
 
@@ -157,7 +159,11 @@ For "no auto-anything" users, leave both at their defaults.
 
 Write to `.animus/workflows/phases.yaml`. Define only phases selected during discovery. The example below includes a bounded quality gate; it is not a universal scaffold.
 
+The top-level `tools_allowlist` is required and must be non-empty. List every command-phase `program` in it.
+
 ```yaml
+tools_allowlist: [git, pnpm]
+
 phases:
   conductor-sweep:
     mode: agent
@@ -189,6 +195,25 @@ phases:
       - Pre-existing failures: fail with evidence and create/follow a separate fix task.
       - Pending checks or stale head: fail safely for later reconciliation.
       - All pass: advance with the exact reviewed head.
+
+  # Used by the optional workflows in Phase 7:
+  implement-feature-codex:
+    mode: agent
+    agent: implementer-codex
+    directive: "Implement the assigned task in the managed task checkout, run the named focused verification, and commit the tested change. Do not publish it."
+    capabilities: { writes_files: true, requires_commit: true }
+
+  fix-build:
+    mode: agent
+    agent: implementer
+    directive: "Find the root cause of the failing build, fix only that, and commit the tested change. Do not publish it."
+    capabilities: { writes_files: true, requires_commit: true }
+
+  scan-security:
+    mode: agent
+    agent: scanner
+    directive: "Scan dependencies and recent changes for security issues. Write findings to reports/security/. Do not change code."
+    capabilities: { writes_files: true }
 
   # Command phases (deterministic — use these for git/test/build, not agents):
   install-deps: { mode: command, command: { program: pnpm, args: [install], cwd_mode: task_root, timeout_secs: 120 } }
@@ -228,7 +253,7 @@ workflows:
   - id: review-pr
     phases: [review-pr]
 
-  # Add by work character:
+  # Keep by work character (each needs its phases from Phase 6):
   - id: implement-codex   # for the second-opinion route
     phases: [implement-feature-codex, install-deps, build-check, lint-check, qa-changes]
   - id: fix-build         # critical/kill-criterion workflow
@@ -249,40 +274,36 @@ workflows like `implement` on aggressive cadences; breaches surface in
 
 Write to `.animus/workflows/schedules.yaml`. Stagger cron offsets — never start everything on the minute.
 
-Match cadence to Phase 1's preference. Examples:
+Match cadence to Phase 1's preference, and schedule only workflows that Phase 7 defines.
 
 ```yaml
-# Aggressive (default for active development):
 schedules:
-  - { id: conductor,         cron: "0,30 * * * *",  workflow_ref: conductor-loop }
-  - { id: memory-curator,    cron: "15 */2 * * *",  workflow_ref: curate-memory }
-  - { id: e2e-periodic,      cron: "45 */6 * * *",  workflow_ref: e2e-test }
-
-# Steady (default for stable projects):
-schedules:
+  # conductor cron by cadence:
+  #   aggressive (active development): "0,30 * * * *"
+  #   steady (stable projects):        "0 * * * *"
+  #   conservative (mostly on-demand): "0 */6 * * *"
   - { id: conductor,         cron: "0 * * * *",     workflow_ref: conductor-loop }
-  - { id: memory-curator,    cron: "30 */4 * * *",  workflow_ref: curate-memory }
+  - { id: security-scan,     cron: "15 8 * * *",    workflow_ref: scan-security }
 
-# Conservative (mostly on-demand):
-schedules:
-  - { id: conductor,         cron: "0 */6 * * *",   workflow_ref: conductor-loop }
-```
-
-If Phase 1 said "fleet of repos" or "dual-brain", add:
-```yaml
-  - { id: product-owner-codex, cron: "30 * * * *",   workflow_ref: product-owner-codex-loop }
-  - { id: competitive-scan,    cron: "0 8 * * *",    workflow_ref: competitive-scan }
+  # Uncomment only after you define the workflow in Phase 7:
+  # - { id: memory-curator,      cron: "30 */4 * * *", workflow_ref: curate-memory }
+  # - { id: e2e-periodic,        cron: "45 */6 * * *", workflow_ref: e2e-test }
+  # Fleet or dual-brain projects:
+  # - { id: product-owner-codex, cron: "30 * * * *",   workflow_ref: product-owner-codex-loop }
+  # - { id: competitive-scan,    cron: "0 8 * * *",    workflow_ref: competitive-scan }
 ```
 
 ## Phase 9 — mcp-servers.yaml
 
 Write to `.animus/workflows/mcp-servers.yaml`. Wire the MCP servers the agents in Phase 5 reference.
 
-> v0.7 note: if the project's phases need heavy dependencies, multiple repos,
+> If the project's phases need heavy dependencies, multiple repos,
 > or isolation beyond local worktrees, consider pinning workflows to an
 > execution environment (workflow-level `environment:` + `workspaces:` — see
-> animus-workflow-authoring "Execution environments"). Local-first remains
-> the right default for a fresh bootstrap.
+> animus-workflow-authoring "Execution environments"). The default local config
+> source (`animus-config-yaml` v0.1.0) silently drops those keys, so confirm
+> them with `animus --json workflow config get`. Local-first remains the right
+> default for a fresh bootstrap.
 
 ```yaml
 mcp_servers:
@@ -306,6 +327,12 @@ mcp_servers:
   sequential-thinking:
     command: npx
     args: ["-y", "@modelcontextprotocol/server-sequential-thinking"]
+  package-version:       # used by scanner
+    command: npx
+    args: ["-y", "mcp-package-version"]
+  playwright:            # used by cloud-tester
+    command: npx
+    args: ["-y", "@playwright/mcp"]
 ```
 
 Only include servers actually referenced in Phase 5 — extras burn agent context.
@@ -370,8 +397,8 @@ Sweep priorities: `.animus/workflows/AGENT_PRINCIPLES.md` §3
 Don't declare done until you've watched a real task complete.
 
 ```bash
-# 1. Validate config
-animus workflow config validate
+# 1. Validate config (validate exits 0 even when invalid, so gate on the payload)
+animus --json workflow config validate | jq -e '.data.valid'
 animus workflow definitions list
 animus daemon preflight
 
@@ -381,7 +408,7 @@ animus daemon health
 
 # 3. Create one real task subject that exercises the implement workflow
 animus subject create --kind task --title "<surface>:bootstrap-smoke-test" --priority p1 --status ready \
-  --body "Add a NOTES.md file at repo root with one sentence about the project. Verify worktree, commit, PR flow."
+  --body "Add a NOTES.md file at repo root with one sentence about the project. Commit the change."
 
 # 4. Enqueue and watch
 animus queue enqueue --subject-id task:<task-id-returned-by-subject-create>
@@ -391,8 +418,9 @@ animus daemon stream --pretty
 Confirm in the stream:
 - A `phase` event for `implement-feature` starting
 - An `llm` event with the implementer model
-- A `phase` event for `qa-changes` returning `approve`
-- A PR opened (`runner` or `phase` event with the PR URL)
+- A `phase` event for `qa-changes` returning `advance`
+
+Then check the commit in the task worktree. `implement` has no publication phase, so no PR opens unless you added one.
 
 If a workflow pauses mid-run, check `animus agent interactions list` — an
 agent may be parked on a pending question or approval (human-in-the-loop);

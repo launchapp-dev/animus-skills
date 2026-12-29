@@ -3,7 +3,7 @@ name: animus-model-operations
 description: Choose models and verify provider readiness in Animus, including provider-plugin health, credentials, CLI harnesses, model routing, capacity accounts, and per-model attribution. Use when selecting a model or diagnosing provider/model dispatch failure; use animus-cost-operations when spend or a budget breach is the primary question.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Model Selection and Provider Health
@@ -32,7 +32,7 @@ animus daemon preflight              # required-role report incl. at_least_one_p
 animus plugin ping --name <NAME>     # spawn + handshake + ping one plugin
 ```
 
-`animus plugin status` carries a `providers` array (one entry per discovered
+`animus plugin status` without a name carries a `providers` array (one entry per discovered
 provider binary; `installed` is true only when the binary is executable) plus
 a rolled-up `provider_plugins_healthy` boolean. Per-plugin rows include
 supervisor state: `disabled_by_supervisor` and `cooldown_until` (default
@@ -83,14 +83,18 @@ on the shared ACP client). `tool` ids and model→tool routing are unchanged
 by the transports; they matter only when diagnosing dispatch failures (see
 Backing-CLI Config Errors below).
 
-The `daemon:` block supports per-phase overrides applied at spawn time:
+The `daemon:` block supports per-phase overrides applied at spawn time. Entries
+must sit under `per_phase`; a phase name placed directly under `phase_routing`
+is silently ignored:
 
 ```yaml
 daemon:
   phase_routing:
-    implementation:
-      tool: claude
-      model: claude-sonnet-4-6
+    global_model: claude-sonnet-4-6   # optional fallback for all phases
+    per_phase:
+      implementation:
+        tool: claude
+        model: claude-sonnet-4-6
 ```
 
 Inspect or replace the resolved runtime layer:

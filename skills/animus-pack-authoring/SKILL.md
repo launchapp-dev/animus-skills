@@ -3,7 +3,7 @@ name: animus-pack-authoring
 description: Create or update installable Animus workflow packs, including `pack.toml`, workflow exports, runtime overlays, MCP descriptors, schedules, and marketplace metadata. Use when packaging reusable Animus workflows for distribution; use animus-workflow-authoring for project-local workflow design and animus-flavor-operations for plugin bundles.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Pack Authoring
@@ -45,5 +45,7 @@ my-pack/
 3. Use workflow references to compose with installed packs instead of duplicating logic.
 4. Use decision contracts on review-style phases that should gate progress.
 5. Test with `animus pack info --path ./my-pack` before installing or publishing (the `pack inspect` alias was retired in v0.5.14), and preview dependency/plugin resolution with `animus pack install --path ./my-pack --dry-run`.
+6. Neither command checks permissions, overlays, or MCP descriptors, and one bad active pack stops the whole project's workflow config from loading. After installing, run `animus --json workflow config validate | jq -e '.data.valid'`; the validate command itself exits 0 even when the config is invalid.
+7. Put `schedules:` and `mcp_servers:` in the pack's workflow YAML. In rc.55 the `[schedules]` and `[mcp]` manifest files are validated but not merged into the running config.
 
 If the task shifts from manifest work to runtime overlays or registry operations, open the corresponding reference file instead of broad-reading every pack detail.

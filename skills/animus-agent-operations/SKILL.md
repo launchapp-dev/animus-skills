@@ -1,9 +1,9 @@
 ---
 name: animus-agent-operations
-description: Run, inspect, and control Animus agent executions, including direct provider runs, status, project-scoped memory, and agent message channels. Use when operating an agent run or its durable context; use animus-agent-interactions when the central problem is a pending human question, permission, or approval.
+description: Run and inspect Animus agent executions, including direct provider runs, status, project-scoped memory, and agent message channels. Use when operating an agent run or its durable context; use animus-agent-interactions when the central problem is a pending human question, permission, or approval.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Agent Operations
@@ -51,7 +51,7 @@ Useful flags:
 - `--timeout-secs <N>` caps the run.
 - `--context-json <JSON>` passes agent context.
 - `--runtime-contract-json <JSON>` overrides runtime contract fields.
-- `--detach` returns immediately.
+- `--detach` only suppresses event streaming; the command still blocks until the provider finishes (events go to the JSONL log). For fire-and-forget, background the process or use `animus workflow run` / `animus queue enqueue`. `animus.agent.run` also blocks, although its `detach` defaults to true.
 - `--stream true|false` controls stdout event streaming.
 - `--save-jsonl true|false` controls persisted run logs.
 - `--jsonl-dir <PATH>` overrides persisted run log location.
@@ -62,9 +62,10 @@ any provider plugin declaring `supports_mcp` — manifest field, protocol
 secret-bearing/OAuth servers are rewritten to `animus-mcp-proxy` stdio
 entries so tokens never reach CLI configs or argv):
 
-- `--agent <AGENT_ID>` gives the run that profile's declared MCP servers (skipped when a caller-supplied runtime contract is present — it is never clobbered).
+- `--agent <AGENT_ID>` applies that profile's MCP servers, tool policy, `permission_mode`, and approvals (MCP wiring is skipped when a caller-supplied runtime contract is present — it is never clobbered). It does not apply the profile's `system_prompt`, `model`, `tool`, or `reasoning_effort`: pass `--tool` and `--model` yourself, or use `animus chat send --agent`, which applies the full persona.
 - `--skill <SKILL>` adds a skill's declared MCP servers (unioned with the profile's). An unknown skill name is an error.
 - `--mcp-server <NAME>` wires an extra MCP server by name (repeatable; `animus` selects the built-in stdio surface).
+- The built-in `animus` server is the baseline only when neither `--agent` nor `--skill` is given. Selecting either replaces it with the declared set: list `animus` in that profile's or skill's `mcp_servers`, or pass `--mcp-server animus`, when the run needs `animus.*` tools, questions, or approvals.
 - `--no-animus-mcp` drops the built-in `animus` MCP server from the resolved set.
 
 ### Skills apply fully on ad-hoc runs (v0.5.14)
@@ -73,7 +74,8 @@ entries so tokens never reach CLI configs or argv):
 definition, not just MCP servers + tool policy: prompt `prefix`/`directives`/
 `suffix` wrap the outgoing prompt, `prompt.system` rides the session
 `system_prompt`, `extra_args`/`codex_config_overrides` graft onto the runtime
-contract's `cli.launch` block, skill `env` rides the request env, and the
+contract's `cli.launch` block, skill `env` rides the request env (limited to
+names in the provider manifest's `env_required`), and the
 skill's `model`/`timeout_secs` apply when not explicitly given. Precedence per
 field: explicit CLI flags / context-json > skill > defaults. A caller-supplied
 `--runtime-contract-json` (or `runtime_contract` in `--context-json`) disables
@@ -83,8 +85,8 @@ reach every turn's provider process.
 
 Watch for model pinning: a skill declaring `model.preferred` /
 `model.fallback` / `adapters.<tool>.model` silently overrides the model AND
-tool of any agent that activates it. Since v0.6.33 (#280, 0.6.x main line),
-`animus skill info` / `animus skill list` and the skill MCP tools emit a
+tool of any agent that activates it. On `animus agent run` only the model
+changes, so pass a matching `--tool`. `animus skill info` / `animus skill list` and the skill MCP tools emit a
 `warn_skill_pins_model` warning on such skills so the override is visible
 before dispatch.
 
@@ -92,10 +94,13 @@ before dispatch.
 
 ```bash
 animus agent status --run-id <run-id>
-animus agent control --run-id <run-id> --action pause
-animus agent control --run-id <run-id> --action resume
-animus agent control --run-id <run-id> --action terminate
 ```
+
+In rc.55 `animus agent control` and `animus.agent.control` are stubs:
+`pause`, `resume`, and `terminate` all fail with exit 5 (`unavailable`). To stop
+an ad-hoc run, interrupt its `animus agent run` process. For controllable work
+use `animus workflow run`, then `animus workflow pause|resume|cancel --id <ID>`
+(`pause` and `cancel` also need `--confirm <ID>`).
 
 For detailed payloads, pair status with:
 
@@ -139,6 +144,21 @@ animus agent message list --channel design-review --limit 25
 animus agent message list --agent architect
 ```
 
+A send needs the channel declared in workflow YAML, communication enabled on the
+sender, and both agents listed as participants:
+
+```yaml
+agent_channels:
+  design-review:
+    participants: [architect, auditor]
+agents:
+  architect:
+    communication:
+      enabled: true
+      channels: [design-review]
+      # can_message: [auditor]   # optional recipient allowlist
+```
+
 Use message channels for coordination between configured profiles. Keep durable
 facts in memory; keep run-specific coordination in messages. Memory prompt
 injection is per-agent (an agent sees only its own entries); cross-agent reads
@@ -166,7 +186,7 @@ Git-operation approvals.
 
 Direct agent tools:
 
-- `animus.agent.list`, `get`, `run`, `control`, `status`
+- `animus.agent.list`, `get`, `run`, `status` (`control` always returns `unavailable`)
 - `animus.agent.memory.get`, `append`, `clear`
 - `animus.agent.message.send`, `list`
 - `animus.agent.ask`, `request_approval` — blocking human escalation (support `wait: block|suspend`)
@@ -180,9 +200,9 @@ receives via the injected sidecar):
 Tool availability depends on the MCP server posture. An actor-bound workflow
 server retains actor-safe reads such as agent list/get but intentionally omits
 management operations including agent run/control/status and the broader
-memory/message surfaces. `--management` is a separate trusted operator
-surface. Workflow agents must not assume the full CLI/MCP inventory merely
-because those tools exist on a management server.
+memory/message surfaces. The default `animus mcp serve` registers the full
+inventory; `--management` adds only `animus.interactions.*`. Workflow agents
+must not assume the tools an unpinned server exposes.
 
 ## Troubleshooting
 

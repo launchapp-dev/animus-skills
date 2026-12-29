@@ -3,7 +3,7 @@ name: animus-agent-interactions
 description: Operate Animus human-in-the-loop interactions, including agent questions, approval requests, pending replies, approval_policy routing, and suspend/resume behavior. Use when a run is waiting for a human answer or when designing agent approval behavior; use animus-agent-operations for ordinary run control, status, memory, or messages.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Agent Interactions (Human-in-the-Loop)
@@ -48,24 +48,36 @@ agents:
   swe:
     permission_mode: acceptEdits    # transport-level guard (provider's own flag)
     approval_policy:                # kernel inbox layer
-      auto_allow: ["cargo *", "git.commit"]
-      auto_deny: ["git.push*"]
-      default: ask                  # ask | allow | deny | llm
+      # Patterns match the TOOL NAME, not the shell command inside it.
+      auto_allow: ["Read", "Grep", "Glob"]
+      auto_deny: ["WebFetch", "mcp__github__*"]
+      default: ask                  # ask | allow | deny | llm; leave Bash to ask/llm
       evaluator_model: anthropic/claude-haiku-4-5   # default: llm only — judge model
       evaluator_instructions: "Deny anything touching billing or prod."
 ```
 
-- `auto_allow` / `auto_deny` are `*`-glob lists matched against the request's
-  `tool_name` when present, otherwise its `action`. `auto_deny` wins on
-  overlap (fail closed). `default: ask` escalates to a pending interaction.
+> **Do not rely on `auto_deny` to block a shell command such as a push.** For a
+> claude permission prompt the matched name is `Bash`, so `git push*` or
+> `git.push*` never matches, and with `default: allow` the push runs. To gate
+> commands, leave `Bash` out of `auto_allow` and use `default: ask` (or `llm`):
+> the reviewer sees the full command.
+
+- `auto_allow` / `auto_deny` are case-sensitive `*`-glob lists that must match
+  the whole `tool_name` when present, otherwise the `action`. `auto_deny` wins
+  on overlap (fail closed). `default: ask` escalates to a pending interaction.
+- The `animus agent approve-hook` path also tests the shell command, but only
+  against `auto_deny`, and the glob must match the whole command: `git push*`
+  denies `git push --force` but not `cd repo && git push`.
 - `default: llm` auto-approves via an in-process judge model: the judge reads
   the tool call and returns allow/deny, recorded with `source: "llm"` and the
   judge's reason. `evaluator_model` picks the judge (defaults to the agent's
-  own model); `evaluator_instructions` appends an operator rubric to the
-  built-in judge prompt. The judge runs with no MCP tools (cannot recurse),
+  own model) and is passed verbatim to the profile's own `tool`, so set `tool`
+  and use a model id that provider accepts; with no `tool` or no model the
+  request escalates to a human. `evaluator_instructions` appends an operator
+  rubric to the built-in judge prompt. The judge runs with no MCP tools (cannot recurse),
   and any evaluator failure falls back to manual `ask` escalation — an LLM
   outage never silently auto-approves (fail safe). In llm mode the judge also
-  auto-answers `animus.agent.ask` structured questions (recorded in the inbox,
+  auto-answers `animus.agent.ask` questions, flat and structured (recorded in the inbox,
   answered_by `llm`, for auditability).
 - Declaring an `approval_policy` implies `--approvals` on `animus agent run`
   (sets `extras.approvals` so transports route permission decisions through
@@ -150,8 +162,8 @@ or when `--select` is given), `--allow`/`--deny` (exactly one, approvals),
 `human`). All subcommands support `--json` (`animus.cli.v1` envelope).
 
 If a suspended workflow's resume spawn fails, the answer still succeeds and
-the output carries a `workflow_resume.guidance` field with the exact
-`animus workflow resume --id <id>` command. Two racing answers: first commit
+the output carries a `workflow_resume.guidance` field. In rc.55 that text omits
+a required flag: run `animus workflow resume --id <id>`. Two racing answers: first commit
 wins, the second errors with a "not pending" message (e.g.
 `interaction '<id>' is not pending (status: answered)`).
 
@@ -207,10 +219,11 @@ animus subject get --kind task --id task:TASK-XXX   # blocked_reason: "paused by
 animus daemon events                    # interaction_created records
 ```
 
-Answering the interaction auto-resumes the workflow when the daemon is up;
-with no daemon the answer prints the `animus workflow resume --id <id>` command to
-run. If the agent process died while blocked, the record stays pending and
-answering warns it is a no-op.
+Answering the interaction resumes the workflow through a detached runner; the
+daemon does not have to be up. If the original runner is still draining, the
+answer is saved but the workflow stays paused: run
+`animus workflow resume --id <id>` once it exits. If a block-mode agent died
+while waiting, the answer is recorded but nothing consumes it.
 
 ## Not the same as `animus approval`
 

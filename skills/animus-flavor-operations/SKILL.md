@@ -3,7 +3,7 @@ name: animus-flavor-operations
 description: Operate Animus flavor manifests and curated plugin bundles, including `animus flavor`, `plugin install-defaults --flavor`, active-flavor persistence, drift reports, and custom flavors. Use when selecting or maintaining a bundle of required and recommended plugins; use animus-plugin-operations for one plugin and animus-pack-authoring for workflow packs.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Flavor Operations
@@ -39,7 +39,7 @@ retired in v0.5.14 — use `flavor info`. JSON output uses the
 `animus.flavor.cli.v1` envelope.
 
 ```bash
-animus flavor list                          # every manifest the loader discovers
+animus flavor list                          # manifests found from the current directory (ignores --project-root)
 animus flavor info --name default           # parsed manifest (TOML; --json for JSON)
 animus flavor current                       # active flavor + drift report
 animus flavor current --name enterprise     # probe a specific flavor regardless
@@ -54,7 +54,10 @@ flavor (falling back to `default`) and reports a `source` field: `flag`
 as installed or missing, counting a plugin as satisfied when it is in EITHER
 the global install dir OR the project-scoped install set
 (`<project>/.animus/plugins/` + `.animus/plugins.yaml`) — so
-`animus plugin install --project` installs report satisfied.
+`animus plugin install --project` installs report satisfied. Daemon plugin
+discovery skips the project dir, so "satisfied" there does not mean the daemon
+loads it (start it with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`). An
+unknown `--name` prints "not found on disk" but exits 0.
 
 `flavor install [name]` (flags: `--force`, `--yes`, `--include-recommended`)
 delegates to `animus plugin install-defaults --flavor <name>`. Drift and the
@@ -76,13 +79,17 @@ every daemon-preflight role (`at_least_one_provider`,
 `workflow_runner`, `queue`; the subject role is satisfied by any
 `subject_backend` plugin rather than hard-coded `task`/`requirement`
 kinds),
-so `animus flavor install` followed by `animus daemon start` needs no second
-command. Unknown flavor names error instead of silently falling back.
+so on a fresh machine `animus flavor install` followed by `animus daemon
+start` needs no second command. Installed plugins are skipped, so an old queue
+or runner still fails preflight (exit 2, with a `reason`); run the printed fix,
+e.g. `animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force`.
+Unknown flavor names error instead of silently falling back.
 Legacy `--include-subjects` / `--include-transports` still work: they add
 just the recommended slice of those sections. Release tags come from the
-kernel's curated default-install pins; manifest slugs without a pin warn
-and are skipped. (Projects that need exact, reproducible versions should
-pin them in `animus.toml` and install with `animus install --locked` —
+kernel's curated default-install pins; manifest slugs without a pin are
+skipped, and `packs` are never installed. Compare `animus plugin list` with
+the manifest afterwards. (Projects that need exact, reproducible versions
+should pin them in `animus.toml` and install with `animus install --locked` —
 the lockfile, not the flavor pins, is the source of truth there.)
 
 ## Active-Flavor Persistence
@@ -113,11 +120,14 @@ required: `animus-provider-claude`, `animus-subject-default`,
 `animus-subject-requirements`, `animus-config-yaml` (config_source —
 required since v0.6.0), `animus-transport-http`,
 `animus-workflow-runner-default`, `animus-queue-default` (all under
-`launchapp-dev/`). Recommended adds providers (`animus-provider-codex-mcp`
-— the MCP-driven codex driver that replaced `animus-provider-codex` in the
+`launchapp-dev/` except `animus-ecosystem/animus-transport-http`). Recommended adds providers
+(`animus-provider-codex-mcp` — the MCP-driven codex driver that replaced `animus-provider-codex` in the
 defaults — and `animus-provider-ollama`), linear/sqlite/
 markdown/github subjects, graphql transport, web UI, cron/webhook triggers,
-durable-store, memory-store, and the engineering-backlog pack. Check
+durable-store, memory-store, and the engineering-backlog pack. Of these only
+codex-mcp, linear, sqlite, markdown, graphql transport and web UI have a pin,
+so `--include-recommended` installs just those; install the others with
+`animus plugin install <owner/repo>@<tag>`. Check
 `animus flavor info --name default` for the authoritative current roster
 rather than trusting a doc snapshot.
 
@@ -142,13 +152,13 @@ description = "Curated bundle for my team."
 
 [providers]
 required = ["launchapp-dev/animus-provider-claude"]
-recommended = ["launchapp-dev/animus-provider-codex"]
+recommended = ["launchapp-dev/animus-provider-codex-mcp"]
 
 [subjects]
 required = ["launchapp-dev/animus-subject-default", "launchapp-dev/animus-subject-requirements"]
 
 [transports]
-required = ["launchapp-dev/animus-transport-http"]
+required = ["animus-ecosystem/animus-transport-http"]
 
 [workflow_runner]
 required = ["launchapp-dev/animus-workflow-runner-default"]
@@ -169,7 +179,7 @@ When more than the bundled `default` is discoverable (`flavors/*.toml`
 anchored at the init target root), the walkthrough prompts
 `Flavor [default]:` and threads the choice into its
 `plugin install-defaults --flavor <name>` step so `active_flavor` persists.
-TTY-guarded: non-interactive and `--json` runs keep `default`. The bundled
+TTY-guarded: non-interactive, `--json` and `--no-install` runs keep `default`. The bundled
 `default` is always offered alongside on-disk custom flavors (a sole custom
 flavor still triggers the picker). Plan/apply envelopes report the selected
 `flavor`.

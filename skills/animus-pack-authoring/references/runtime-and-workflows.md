@@ -12,6 +12,22 @@ phase_catalog:
     category: review
     tags: ["analysis", "review"]
 
+agents:
+  swe:                       # animus.review's phases also run on an agent named `swe`
+    system_prompt: You implement focused, tested changes.
+    tool: claude
+    model: claude-sonnet-4-6
+
+phases:
+  implementation:
+    mode: agent
+    agent: swe
+    directive: Implement the change the subject describes.
+  testing:
+    mode: agent
+    agent: swe
+    directive: Run the test suite and fix failures caused by the change.
+
 workflows:
   - id: my-org.my-pack/standard
     name: My Standard Workflow
@@ -28,6 +44,10 @@ workflows:
       - implementation
       - testing
 ```
+
+Define every phase a workflow uses in the pack, or get it from a declared
+dependency; a phase that is in neither `phases:` nor `phase_catalog:` makes the
+config invalid. Here `my-analysis` is defined in the runtime overlay below.
 
 ## Rework loops
 
@@ -87,7 +107,7 @@ agents:
 phases:
   my-analysis:
     mode: agent
-    agent: my-analyzer
+    agent_id: my-analyzer   # overlay files need agent_id; `agent:` works only in workflow YAML
     directive: Analyze the codebase and report findings via Animus MCP.
     capabilities:
       writes_files: false
@@ -102,6 +122,13 @@ phases:
       allow_missing_decision: false
 ```
 
+A phase defined in workflow YAML can only use an agent defined in workflow
+YAML; define the overlay's phases and agents together in the overlay.
+
+Every `tools_allowlist` entry must also be in the manifest's
+`permissions.tools`. `tool_policy` is passed to the provider in the run's
+runtime contract; do not rely on it as a security boundary.
+
 ## Agent profile fields
 
 | Field | Type | Description |
@@ -111,7 +138,7 @@ phases:
 | `role` | string | Semantic role |
 | `mcp_servers` | list | MCP servers this agent can access |
 | `tool_policy` | object | Allow and deny glob patterns |
-| `approval_policy` | object | Routing for `animus.agent.request_approval`: `auto_allow` / `auto_deny` glob lists (deny wins) plus `default: ask\|allow\|deny` (v0.5.13+) |
+| `approval_policy` | object | Routing for `animus.agent.request_approval`: `auto_allow` / `auto_deny` glob lists (deny wins) plus `default: ask\|allow\|deny\|llm`; `llm` uses a judge model (`evaluator_model`, `evaluator_instructions`) |
 | `skills` | list | Skill identifiers to activate |
 | `capabilities` | object | Boolean capability flags |
 | `tool` | string | CLI tool |
@@ -129,7 +156,7 @@ phases:
 | Field | Type | Description |
 |-------|------|-------------|
 | `mode` | string | `agent`, `command`, or `manual` |
-| `agent_id` | string | Agent profile to use |
+| `agent_id` | string | Agent profile to use (workflow YAML also accepts `agent`; overlays do not) |
 | `directive` | string | Instructions for the phase |
 | `capabilities` | object | `mutates_state`, `writes_files`, `requires_commit`, and similar flags |
 | `runtime` | object | Override tool, model, timeout, and related settings |
@@ -167,24 +194,47 @@ decision_contract:
 
 Evidence kinds include `tests_passed`, `tests_failed`, `code_review_clean`, `code_review_issues`, `files_modified`, `requirements_met`, `research_complete`, `manual_verification`, `no_changes_needed`, and `custom`.
 
-## MCP server descriptors
+## MCP servers and schedules
+
+Declare both in a YAML file under `workflows.root` (or in
+`runtime.workflow_overlay`):
+
+```yaml
+mcp_servers:
+  jira:
+    command: npx
+    args: ["-y", "@my-org/jira-mcp"]   # your MCP server package
+
+schedules:
+  - id: my-org.my-pack/nightly-scan
+    cron: "0 2 * * *"
+    workflow_ref: my-org.my-pack/standard
+    enabled: true
+```
+
+The manifest can also reference TOML server descriptors:
 
 ```toml
 [[server]]
 id = "jira"
 command = "npx"
-args = ["-y", "@modelcontextprotocol/server-jira"]
+args = ["-y", "@my-org/jira-mcp"]
 required_env = ["JIRA_BASE_URL", "JIRA_API_TOKEN"]
 tool_namespace = "jira"
 startup = "phase-local"
 ```
 
-Pack manifests reference these files through:
-
 ```toml
 [mcp]
 servers = "mcp/servers.toml"
-tools = "mcp/tools.toml"
+
+[permissions]
+mcp_namespaces = ["jira", "my-org.my-pack"]   # every tool_namespace AND the pack id
+
+[secrets]
+required = ["JIRA_BASE_URL", "JIRA_API_TOKEN"]   # every required_env
 ```
 
-Use the `mcp` block in `pack.toml`; do not rely on implicit `mcp/servers.toml` discovery.
+In rc.55 these descriptors (and `[schedules] file`) are validated but not
+merged into the running config, so agents cannot use a server declared only
+here. Confirm what loaded with `animus --json workflow config get`.

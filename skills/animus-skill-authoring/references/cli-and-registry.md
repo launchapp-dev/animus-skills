@@ -34,11 +34,13 @@ animus skill install OWNER/REPO@ref
 animus skill install https://github.com/OWNER/REPO/tree/main/skills/my-skill
 animus skill install https://raw.githubusercontent.com/OWNER/REPO/main/SKILL.md
 
-# From a registry / local path
+# From a local path (copied into .animus/skills/)
+animus skill install --path ~/.claude/skills/code-review
+animus skill install --path ../shared-skills/
+
+# From this project's local catalog (see "Registry commands")
 animus skill install --name code-review --registry community
 animus skill install --name code-review --version "^1.0" --allow-prerelease
-animus skill install --path .animus/skills/code-review/SKILL.md
-animus skill install --path .animus/skills/
 ```
 
 GitHub imports auto-detect format: `animus:` frontmatter → native
@@ -54,15 +56,23 @@ GitHub installs there land in a durable on-volume registry that survives
 redeploys, while `--path` installs are ephemeral.
 
 `--path` accepts a Markdown skill file, a single skill folder, or a directory of
-skill folders. `--name` is optional when installing from `--path`. Installing an
-agent-host `SKILL.md` (e.g. from `~/.claude/skills/`) promotes it to the
-high-trust Installed tier with an integrity snapshot.
+skill folders. `--name` is optional when installing from `--path`. The files are
+copied to `<project>/.animus/skills/<name>/`, so the skill resolves as a
+**project** skill: highest precedence, `animus:` structural fields honored, and
+no registry entry, lock entry, or integrity snapshot. Commit it like any other
+project file.
+
+In rc.55, `install --name` (and `update`) also writes a prompt-only
+`.animus/skills/<name>/SKILL.md` that shadows the full installed definition, so
+`tool_policy`, `mcp_servers`, `directives`, `env`, and `adapters` are lost. When
+a skill needs those fields, put its YAML in `.animus/config/skill_definitions/`,
+which shadows the markdown copy.
 
 ## List skills
 
 ```bash
 animus skill list
-animus skill list --source project    # built-in | user | project | installed
+animus skill list --source project    # user | project | installed (catalog + GitHub installs; omits pack skills)
 ```
 
 Definition rows carry a non-fatal `warnings` array when inert `activation.tools`
@@ -78,7 +88,10 @@ animus skill update
 ```
 
 `skill info` includes the same non-fatal `warnings` array as `skill list`.
-Omitting `--name` on `update` re-resolves every installed skill.
+Omitting `--name` on `update` re-resolves every catalog-installed skill **at its
+locked version**; pass `--version` to move to a newer one. GitHub imports are
+skipped (naming one is an error); refresh them by re-running
+`animus skill install OWNER/REPO`.
 The old `skill show` verb is gone: it became an alias for `skill info` in
 v0.5.13 and the alias was removed in v0.5.14.
 
@@ -87,7 +100,7 @@ v0.5.13 and the alias was removed in v0.5.14.
 ```bash
 animus skill uninstall code-review --dry-run
 animus skill uninstall code-review
-animus skill uninstall code-review --source github
+animus skill uninstall code-review --source github-import
 ```
 
 The skill name is positional. Removes the installed entry's materialized files
@@ -108,8 +121,14 @@ animus skill publish --name code-review --version "1.0.0" --source github --regi
 
 ## Registry commands
 
+Skill registries are local bookkeeping in rc.55. `registry add` stores the URL
+but never contacts it, and `publish` only records the version in this project's
+`skills-registry.v1.json`, so `search --registry` and `install --name` find only
+skills published from this project. To share a skill, use
+`animus skill install OWNER/REPO[@ref]` or a pack with `[skills]`.
+
 ```bash
-animus skill registry add --id community --url https://github.com/animus-skills/registry --priority 10
+animus skill registry add --id community --url https://github.com/<org>/<registry> --priority 10
 animus skill registry list
 animus skill registry remove --id community
 ```

@@ -7,16 +7,21 @@ workflow definitions, queue dispatch, or requirement state.
 
 | Tool | Key parameters |
 |------|----------------|
-| `animus.workflow.run` | `subject_id` (qualified `task:TASK-001` / any kind, or bare — router-resolved), `title`, `description`, `workflow_ref`, `input_json`, `project_root` |
-| `animus.workflow.run-multiple` | `runs[]` (each: `subject_id`, `workflow_ref`, `input_json`), `on_error`, `project_root` |
-| `animus.workflow.execute` | `subject_id`, `workflow_ref`, `phase`, `model`, `tool`, `phase_timeout_secs`, `input_json`, `project_root` |
+| `animus.workflow.run` | `subject_id` (qualified `task:TASK-001` / any kind, or bare — router-resolved), `title`, `description`, `workflow_ref`, `model`, `tool`, `phase_timeout_secs`, `vars`, `input`, `input_json`, `idempotency_key`, `project_root` |
+| `animus.workflow.run-multiple` | `runs[]` (each: `subject_id` required, `workflow_ref`, `model`, `tool`, `phase_timeout_secs`, `vars`, `input`, `input_json`, `idempotency_key`), `on_error`, `project_root` |
+| `animus.workflow.execute` | `subject_id` (required), `workflow_ref`, `phase`, `model`, `tool`, `phase_timeout_secs`, `vars`, `input`, `input_json`, `project_root` |
 | `animus.workflow.get` | `id` |
 | `animus.workflow.list` | `status`, `workflow_ref`, `subject_id`, `phase_id`, `search`, `sort`, `limit`, `offset`, `max_tokens`, `project_root` |
-| `animus.workflow.pause` | `id`, `confirm`, `dry_run` |
-| `animus.workflow.cancel` | `id`, `confirm`, `dry_run` |
+| `animus.workflow.pause` | `id`, `confirm` (same string as `id`), `dry_run`, `project_root` |
+| `animus.workflow.cancel` | `id`, `confirm` (same string as `id`), `dry_run`, `project_root` |
 | `animus.workflow.resume` | `id` |
 | `animus.workflow.phase.approve` | `workflow_id`, `phase_id` (alias `phase`), `feedback` (alias `note`) |
 | `animus.workflow.phase.reject` | `workflow_id`, `phase_id` (alias `phase`), `reason` (alias `note`/`feedback`, required) |
+
+`pause` and `cancel` fail with `CONFIRMATION_REQUIRED` unless `confirm` repeats
+the workflow id or `dry_run` is true; the schema marks `confirm` optional. The
+CLI equivalent is `--confirm <ID>`. Prefer the structured `input` over the
+`input_json` string.
 
 `animus.workflow.phase.reject` is the decline-path mirror of `phase.approve`;
 both require a pending gate phase.
@@ -40,10 +45,10 @@ Pruning terminal runs (`animus workflow prune`) and `animus workflow delete
 | `animus.workflow.definitions.list` | `project_root` |
 | `animus.workflow.config.get` | `project_root` |
 | `animus.workflow.config.validate` | `project_root` |
-| `animus.workflow.config.set` | `file` (path to a full RAW source `WorkflowConfig` JSON), `project_root` |
-| `animus.workflow.config.agent-set` | `id`, `input_json`, `project_root` |
+| `animus.workflow.config.set` | `config` (full RAW source `WorkflowConfig` object) or `file` (path to the same as JSON), `project_root` |
+| `animus.workflow.config.agent-set` | `id`, `profile` (object) or `input_json`, `project_root` |
 | `animus.workflow.config.agent-remove` | `id`, `project_root` |
-| `animus.workflow.config.workflow-set` | `input_json` (must include an `id`), `project_root` |
+| `animus.workflow.config.workflow-set` | `workflow` (object) or `input_json` (must include an `id`), `project_root` |
 | `animus.workflow.config.workflow-remove` | `id`, `project_root` |
 
 The five config write-back tools persist through the installed writable
@@ -61,10 +66,10 @@ write preserves other entities, not omitted fields within that definition.
 Preserve environment/workspace/publication and any other fields on the target.
 Portal `team_workflow_set` is narrower and cannot carry all of them.
 
-The rc.52 CLI additionally validates a candidate without applying it:
+The CLI additionally validates a candidate without applying it:
 `animus workflow config validate --file - --json` with the candidate JSON on
 stdin (or a filename in place of `-`). Inspect the envelope and require
-`data.valid: true`; exit 0 alone is insufficient. The rc.52 dotted MCP
+`data.valid: true`; `validate` exits 0 even when the config is invalid. The dotted MCP
 `animus.workflow.config.validate` still takes `project_root` and validates
 current config; do not invent a `file` parameter for that tool.
 
@@ -74,7 +79,7 @@ current config; do not invent a `file` parameter for that tool.
 |------|----------------|
 | `animus.queue.list` | `project_root` |
 | `animus.queue.stats` | `project_root` |
-| `animus.queue.enqueue` | `subject_id` (qualified `kind:ID` of any kind, or bare), `title`, `description`, `workflow_ref`, `input_json`, `run_at`, `expire_after` (requires `run_at`), `project_root` |
+| `animus.queue.enqueue` | `subject_id` (qualified `kind:ID` of any kind, or bare), `title`, `description`, `workflow_ref`, `input`, `input_json`, `idempotency_key`, `run_at`, `expire_after` (requires `run_at`), `project_root` |
 | `animus.queue.reorder` | `subject_ids[]` |
 | `animus.queue.hold` | `subject_id`, `subject_ids[]` |
 | `animus.queue.release` | `subject_id`, `subject_ids[]` |
@@ -82,6 +87,9 @@ current config; do not invent a `file` parameter for that tool.
 
 `hold`, `release`, and `drop` accept either a single `subject_id` or a bulk
 `subject_ids[]` array; each id is processed independently.
+
+`enqueue` rejects a `task` whose status is not `ready` or `in-progress`
+(exit 2); set it to `ready` first. `animus.workflow.run` has no such check.
 
 ## Requirement state
 

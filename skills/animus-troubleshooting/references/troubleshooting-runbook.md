@@ -7,7 +7,7 @@ animus doctor
 animus daemon preflight
 animus daemon observe --since 15m
 animus status --failures 5
-animus workflow config validate
+animus --json workflow config validate | jq -e '.data.valid'   # exits 0 even when invalid
 ```
 
 `animus daemon observe` is the observability front-door: bare it prints a
@@ -17,11 +17,11 @@ events + logs chronologically; `--follow` tails the live stream;
 
 ## Typed Exit Codes in Scripts
 
-`subject`, `cost`, `events`, and `plugin` commands exit with typed codes
-(previously all errors exited 1 — update old script matches): `2` invalid
-input, `3` not found, `4` conflict, `5` unavailable (daemon down / missing
-plugin / network), `1` internal. `animus daemon preflight` exits `2` when a
-required role is missing and `1` on transient discovery failure.
+All commands exit with typed codes: `2` invalid input, `3` not found, `4`
+conflict, `5` unavailable (daemon down / missing plugin / network), `1`
+internal. `animus daemon preflight` exits `2` when a required role is missing
+or unsuitable and `1` on transient discovery failure. `animus doctor` exits `5`
+while any check still fails.
 
 ## Daemon Won't Start
 
@@ -37,7 +37,7 @@ one composed fix when several roles are missing.
 
 ```bash
 animus daemon preflight
-animus install                        # manifest project: install the declared set
+animus install                        # manifest project: install the declared set globally
 animus plugin install-defaults        # no-manifest fallback: flavor's required set (all roles)
 animus daemon start
 ```
@@ -47,10 +47,24 @@ To auto-remediate on a dev machine: `animus daemon start --auto-install`.
 Use `--skip-preflight` only when intentionally debugging without plugins —
 the daemon will still fail at the first missing plugin RPC.
 
+If a role is reported with a `reason`, the plugin is installed but unsuitable:
+the 0.7 daemon needs a queue with fenced leases and a runner with execution
+fences. `install-defaults` and `--auto-install` skip installed plugins, so
+reinstall explicitly (CLI 0.6.x must stay on queue v0.3.3):
+
+```bash
+animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force
+animus plugin install launchapp-dev/animus-workflow-runner-default@v0.4.74 --force
+```
+
+If plugins exist only in `<project>/.animus/plugins/` (where `animus install
+--locked` puts them), daemon discovery skips them. Start it with
+`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins" animus daemon start`.
+
 Preflight may also emit a non-fatal WARNING when the installed
 `workflow_runner` plugin is older than the skill-payload floor (v0.4.2) —
 such a runner silently ignores phase `skills:`. Fix with
-`animus plugin update --name animus-workflow-runner-default`.
+`animus plugin update --name animus-workflow-runner-default --yes`.
 
 If preflight reports missing plugins that are installed, check per-project
 plugin scoping — `flavor-only` or `allowlist` modes in
@@ -74,8 +88,9 @@ A leftover `daemon.pid` pointing at a dead process can block daemon start.
 
 ### Daemon already running
 
-`animus daemon start` is idempotent — it reports the running pid instead of
-failing. To pick up new plugin binaries or transport settings:
+`animus daemon start` reports the running pid instead of failing. It ignores
+the flags you passed and clears `daemon pause`, so dispatch resumes. To pick up
+flags, new plugin binaries or transport settings:
 
 ```bash
 animus daemon restart        # graceful stop, then detached start
@@ -84,6 +99,7 @@ animus daemon restart        # graceful stop, then detached start
 ### Daemon crashes immediately
 
 ```bash
+tail -n 100 ~/.animus/<repo-scope>/daemon/daemon.log   # raw stdout/stderr: panics, startup errors
 animus daemon observe --since 15m
 animus daemon logs --limit 50
 animus logs tail --level error --since 1h
@@ -112,9 +128,10 @@ Current Animus strips the known guard vars at provider spawn points.
 ### Pool exhaustion or slow ramp-up
 
 Dispatch is event-driven (sub-second pickup after subject/queue mutations),
-but two knobs bound it: `pool_size` caps concurrent runners (upper-bounded by
-`ANIMUS_WORKFLOW_CONCURRENCY_MAX`, default 10) and `max_tasks_per_tick`
-(default 2) caps new dispatches per pass. (Since runner v0.4.36 these caps
+but three limits bound it: `pool_size` caps concurrent runners (upper-bounded by
+`ANIMUS_WORKFLOW_CONCURRENCY_MAX`, default 10), queued work is capped at
+`min(pool_size, 5)` (5 is a fixed kernel limit in 0.7), and
+`max_tasks_per_tick` (default 2) caps new dispatches per pass. (Since runner v0.4.36 these caps
 are config-driven on portal deployments — check `animus daemon config`
 rather than assuming the defaults.)
 
@@ -123,7 +140,9 @@ animus daemon config --pool-size 5 --max-tasks-per-tick 3
 animus daemon health
 ```
 
-Changes apply on the next tick without a restart.
+`max_tasks_per_tick` and a lower `pool_size` apply on the next tick. After
+raising `pool_size`, run `animus daemon restart`: the running daemon keeps the
+smaller queue limit it started with.
 
 ### Provider plugin problems
 
@@ -133,13 +152,14 @@ run the CLIs end to end.
 ```bash
 animus plugin status                 # per-plugin pid, state, restarts, supervisor cooldown
 animus plugin ping --name animus-provider-claude
-animus daemon health                 # leads with healthy: true|false verdict
+animus daemon health                 # status line, then healthy: true|false
 ```
 
 A plugin disabled by the restart supervisor (3 restarts in 60s → 5-minute
 cooldown) reports `Unhealthy` with a `disabled by supervisor` detail and
-flips the health verdict to `healthy: false`. `animus plugin status` also
-carries aggregate provider health (`provider_plugins_healthy`). A missing
+flips the health verdict to `healthy: false`. In `animus plugin status`,
+`provider_plugins_healthy` only means that at least one provider binary is
+installed; read each provider's state and last error, and ping it. A missing
 provider plugin is a hard error naming the install command — there is no
 in-tree fallback.
 
@@ -184,8 +204,11 @@ from the journal after a restart or redeploy instead of cancelling them.
 Don't diagnose "runs vanished after restart" with old assumptions — check
 `animus workflow list` first; the runs are likely continuing. Kill-switch:
 `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME=1` (restores cancel-on-boot). With
-only the in-tree SQLite journal, in-flight runs still don't survive a
-restart.
+only the in-tree SQLite journal, a run is recovered if its current phase
+recorded a provider session or kept its environment; the others are cancelled.
+A recovered run can be left `paused`: continue it with
+`animus workflow resume --id <WF-ID>`, adding `--force` if its phase is
+`blocked`.
 
 `animus doctor` detects both:
 
@@ -194,7 +217,8 @@ restart.
   (status normalized to `failed`).
 - Recent crashes: phase sessions `blocked` within the last 24 hours. After
   reviewing run output, recover with
-  `animus workflow resume --id <WF-ID> --force`.
+  `animus workflow resume --id <WF-ID> --force`. In rc.55 the hint that doctor
+  prints omits `--id` and fails.
 
 ## Workflow Paused, Task "Stuck"
 
@@ -219,11 +243,12 @@ animus status                    # Budget section: active breaches + worst offen
 animus cost decisions --since 24h
 ```
 
-Raise the `budget:` cap in workflow YAML (or change `on_exceed`), then
-`animus workflow resume --id <WF-ID>`. Enforcement is per housekeeping sweep,
+Raise the `budget:` cap in workflow YAML (or change `on_exceed`) **before**
+`animus workflow resume --id <WF-ID>`. A cap acts once per run, so resuming with
+the cap unchanged lets the run spend without that limit. Enforcement is per housekeeping sweep,
 so an in-flight phase can overshoot by up to one sweep.
 `ANIMUS_DAEMON_DISABLE_BUDGET_ENFORCEMENT=1` (daemon restart) disables the
-sweep entirely.
+sweep entirely, including the fleet daily cap's dispatch pause.
 
 ## Queue Issues
 
@@ -242,16 +267,20 @@ animus queue drop TASK-XXX            # positional ids; --all --yes for everythi
 1. Check the runtime is not paused: `animus daemon health` (`runtime: paused`
    means someone ran `animus daemon pause` — fix with `animus daemon resume`;
    the JSON/wire field for this is named `runtime_paused`).
-2. Check ready task subjects: `animus subject list --kind task --status ready`.
+2. Check the fleet daily cap: in `animus daemon health`, `dispatch: PAUSED`
+   (JSON `dispatch_paused`) means the cap is latched. Raise it with
+   `animus daemon config --max-daily-usd <N>` or wait for the 24h window.
+3. Check ready task subjects: `animus subject list --kind task --status ready`.
    A `ready` subject is *eligible to enqueue*, not auto-run — it will not
    dispatch until it is enqueued.
-3. Enqueue one manually: `animus queue enqueue --subject-id task:TASK-XXX` —
-   enqueued entries dispatch as pool slots free. (Current 0.6.x accepts
-   `--task-id`/`--requirement-id` alongside `--subject-id` (v0.6.29+);
-   v0.7-rc/portal removes the kind-specific flags — prefer `--subject-id`
-   with a qualified id on both lines.)
-4. Inspect recent workflows: `animus workflow list --limit 5`.
-5. Follow scheduler activity: `animus daemon stream --cat schedule --pretty`.
+4. Enqueue one manually: `animus queue enqueue --subject-id task:TASK-XXX` —
+   enqueued entries dispatch as slots free. Enqueue refuses a task (exit 2)
+   unless its status is `ready` or `in-progress`; set it with
+   `animus subject status` first. CLI 0.7 removed `--task-id` and
+   `--requirement-id`; use `--subject-id` with a qualified id.
+5. Count running workflows: queued work never exceeds `min(pool_size, 5)` at once.
+6. Inspect recent workflows: `animus workflow list --limit 5`.
+7. Follow scheduler activity: `animus daemon stream --cat schedule --pretty`.
 
 ## Subject State Issues
 
@@ -265,9 +294,11 @@ animus subject status --kind task --id TASK-XXX --status ready
 
 ### Tasks stuck as in_progress
 
-Mostly self-healing as of v0.5.13: an in-progress task with no live workflow
-is reset to Ready by the reconciler, and manually-claimed in-progress tasks
-are no longer re-blocked every tick. If one persists:
+The reconciler resets an in-progress task to `ready` only if it has no workflow
+records, is not human-assigned, and has been stale longer than
+`--stale-threshold-hours` (default 24). If all its workflows ended without
+success it becomes `blocked`, or `cancelled` when the latest was cancelled. To
+act sooner:
 
 ```bash
 animus subject status --kind task --id TASK-XXX --status ready
@@ -294,8 +325,8 @@ animus daemon observe                       # data-source matrix + merged tail
 animus daemon observe --since 2h --workflow wf-abc123
 animus daemon stream --cat phase --level warn --pretty
 animus daemon events --limit 50             # one-shot by default; --follow streams
-animus events tail --workflow-id wf-abc123  # lifecycle events; ends on terminal event
-animus output monitor --run-id <id>         # live stdout/stderr for one run
+animus events tail --workflow-id wf-abc123  # lifecycle events; ends on completed/failed only
+animus output monitor --run-id <id>         # snapshot of one run's persisted output
 animus output read --run-id <id>            # finished run (formerly `output run`)
 animus output decisions --run-id <id>       # per-run LLM decision log
 ```
@@ -385,10 +416,13 @@ animus workflow delete --run-id <RUN_ID> --yes
 
 ```bash
 animus plugin outdated                 # installed vs recommended pin vs latest (--exit-code for CI)
-animus install --locked                # manifest project: restore the exact committed set
-animus plugin update --all --restart-daemon
+animus install --locked                # restore the exact committed set into <project>/.animus/plugins/
+animus plugin update --all --yes --restart-daemon   # without --yes it needs a terminal
 animus plugin lock verify              # sweeps global + project lockfiles
 ```
+
+Daemon discovery skips `<project>/.animus/plugins/`; start it with
+`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"` to use a `--locked` install.
 
 Self-update note: on an avm-managed binary (`~/.avm/versions/`),
 `animus update` defers and prints `avm install` / `avm use` commands
@@ -406,7 +440,7 @@ instead of self-replacing (v0.6.11).
     ├── workflows/
     ├── skills/
     ├── plugin-scope.yaml      # scope mode + active_flavor
-    ├── plugins/               # binaries (gitignored)
+    ├── plugins/               # `animus install --locked` binaries (gitignored); not loaded by the daemon
     ├── plugins.lock           # committed — SOURCE OF TRUTH for the plugin set
     ├── plugins.yaml           # derived projection of the lock (regenerated; never hand-edit)
     └── .gitignore             # written by init/project installs; covers plugins/
@@ -415,13 +449,14 @@ instead of self-replacing (v0.6.11).
 ```text
 ~/.animus/<repo-scope>/
 ├── core-state.json
-├── cost-state.v1.json  decisions.jsonl  budget-enforcement.v1.json
+├── cost-state.v1.json  decisions.jsonl  budget-enforcement.v1.json  daily-cap.v1.json
 ├── workflow.db
-├── daemon/              # pm-config.json (daemon runtime settings), daemon.log
+├── daemon/              # pm-config.json (daemon runtime settings), daemon.log (raw stdout/stderr)
 ├── interactions/        # pending agent questions/approvals
-├── logs/  runs/  artifacts/
+├── logs/                # events.jsonl (structured log)
+├── runs/  artifacts/
 ├── state/
-├── workflow-environments/   # environment-broker leases (<run_id>.json) — v0.7-rc/portal only
+├── workflow-environments/   # environment-broker leases (<run_id>.json), v0.7+
 └── worktrees/
 ```
 
@@ -449,16 +484,19 @@ Set them back to ready and queue rebase-and-retry or a replacement task.
 
 **Local (no-environment) runs:** command phases can fail in worktrees because
 dependencies are not installed. Add an install phase before build/test/lint
-commands:
+commands, and list its program in the top-level `tools_allowlist`:
 
 ```yaml
-install-deps:
-  mode: command
-  command:
-    program: pnpm
-    args: ["install"]
-    cwd_mode: task_root
-  idempotency: idempotent
+tools_allowlist: [pnpm]
+
+phases:
+  install-deps:
+    mode: command
+    command:
+      program: pnpm
+      args: ["install"]
+      cwd_mode: task_root
+    idempotency: idempotent
 ```
 
 Read-only phases can skip worktree creation entirely with `worktree: skip`.
@@ -471,8 +509,8 @@ first install phase before diagnosing later missing dependencies.
 
 ## Remote Node and Broker Failures (v0.7)
 
-(v0.7-rc/portal only — not on 0.6.x local installs, where all runs are local
-and this section does not apply.)
+This section applies to any 0.7 install, local or Portal, that routes runs to an
+execution environment. Runs without an environment are local.
 
 Use [node lifecycle and cleanup](../../animus-environment-operations/references/node-lifecycle-and-cleanup.md)
 for the rc.52 / runner 0.4.74 / Railway 0.4.33 contract. On a hosted Portal,
@@ -523,12 +561,13 @@ keeps the prior config and broadcasts `config_reload_failed`. If the
 filesystem watcher misses an edit:
 
 ```bash
-animus workflow config validate
+animus --json workflow config validate | jq -e '.data.valid'
 animus workflow config reload          # manual hot-reload trigger
 ```
 
-Only daemon transport settings and `.animus/plugins.lock` changes require
-`animus daemon restart`.
+Run `animus daemon restart` after changing plugin binaries or `plugins.lock`,
+transport settings, `principals.yaml`, `ANIMUS_DAEMON_*` variables or
+`--phase-timeout-secs`, and after raising `pool_size`.
 
 ## Infinite Retry Loop
 
@@ -543,8 +582,9 @@ Fixes:
    error when you only have the task id.
 3. Check the worktree: `git -C <worktree_path> log --oneline -3`.
 4. If the task is fundamentally stuck, cancel or mark it blocked and create a clearer replacement.
-5. Add a consecutive-failure skip rule to the planner prompt (e.g. skip on
-   `consecutive_dispatch_failures > 3`).
+5. Add a failure limit to the planner prompt: count recent failed runs with
+   `animus workflow list --subject-id <ID>` and skip the subject after three. Do
+   not use `consecutive_dispatch_failures`; the CLI never sets it.
 
 ## Parallel Agents Cause Merge Conflicts
 

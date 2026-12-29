@@ -1,6 +1,6 @@
 # Node lifecycle and cleanup
 
-Source baseline: CLI **v0.7.0-rc.52**, runner **v0.4.74**, Railway **v0.4.33**.
+Source baseline: CLI **v0.7.0-rc.55**, runner **v0.4.74**, Railway **v0.4.33**.
 This reference applies to node operations already within the user's requested
 scope. It does not introduce a separate approval requirement. For hosted tool
 access, use [Portal remote nodes](../../animus-portal-operations/references/remote-nodes.md).
@@ -29,8 +29,8 @@ cancellation releases retained environment handles across all phase bindings
 before projecting Cancel; repeated handles are grouped, and failed teardown
 leaves the binding available for retry. Follow the command's actual confirmation
 contract; an already authorized cancellation does not need another conversational
-approval. Sources: [cancel operation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/operations/ops_workflow/mod.rs#L715),
-[retained binding cleanup](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L342).
+approval. Sources: [cancel operation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/operations/ops_workflow/mod.rs#L715),
+[retained binding cleanup](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L342).
 
 Runtime `environment/teardown` receives the complete handle. Railway attempts a
 configured cleanup command while connected, bounded to 120 seconds, then releases
@@ -49,7 +49,7 @@ CLI default reap reads the project's active journal workflows (Pending, Running,
 Paused) and passes `live_run_ids`. A read failure passes no liveness set and
 falls back to dead-only behavior; a successful empty list means no live journal
 owners. Dry-run reads the same set as a real sweep. `--all` deliberately omits
-that journal set. Source: [CLI reap implementation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/operations/ops_environment.rs#L54).
+that journal set. Source: [CLI reap implementation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/operations/ops_environment.rs#L54).
 
 Railway's owner-aware sweep:
 
@@ -92,20 +92,20 @@ fallbacks do not offer the same restart durability. It records Preparing before
 provisioning, then the complete Ready handle, scheduler allocation, and Running
 phase checkpoint before exposing a prepared node. Per-run acquisition is
 single-flight; it does not make all concurrent runs for a subject share a node.
-Source: [broker acquisition](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L422).
+Source: [broker acquisition](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L422).
 
 At startup, the broker **adopts** an exact Ready lease still claimed by a matching
 Running checkpoint and surviving scheduler allocation. It tears down unclaimed
 complete handles and retains failed cleanup records for retry. A crash before a
 complete handle is recorded can still leave a provider object needing inventory
 and provider cleanup; restarting is not a universal leak-removal command. Source:
-[startup reconciliation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L753).
+[startup reconciliation](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L753).
 
 Owner-driven broker teardown occurs on terminal states. A separate steady-state
 sweep joins broker records and checkpoint bindings, confirms terminal journal
 status, waits a 90-second grace, and tears down retained handles. Journal lookup
 or teardown errors keep the obligation retryable. A Running or Paused run is not
-a terminal cleanup candidate. Source: [terminal sweep](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L1384).
+a terminal cleanup candidate. Source: [terminal sweep](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L1384).
 
 ## Whole-session and publication retention
 
@@ -133,7 +133,7 @@ Use `runner-exit`, `env-broker`, and `reconcile-decision` logs with the workflow
 checkpoint handle, and provider state. The reconciler probes with `true`, retries
 three times, and distinguishes Alive, Dead, and Unknown; timeout or unresolved
 plugin can mean Unknown and preserve work. Do not turn a transient relay error
-into evidence the node is gone. Source: [liveness probes](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L425).
+into evidence the node is gone. Source: [liveness probes](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L425).
 
 When a run has neither a live local runner nor a persisted binding, check actual
 provider/relay state before redispatch. Current routing intent can still make the
@@ -141,4 +141,4 @@ orphan sweeps skip such a run; it does not prove a live delegate exists. Dispatc
 routing is captured at daemon boot while reconciliation reloads configuration,
 so a routing edit is also relevant evidence. Preserve the distinction between a
 verified dead node, unknown liveness, and missing ownership records. Source:
-[reconciliation guards](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L842).
+[reconciliation guards](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-cli/src/services/runtime/runtime_daemon/daemon_reconciliation.rs#L842).

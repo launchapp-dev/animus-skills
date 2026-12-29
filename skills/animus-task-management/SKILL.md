@@ -3,7 +3,7 @@ name: animus-task-management
 description: Manage task-like Animus subjects through CLI or MCP, including create, list, inspect, update, block, unblock, delete, and enqueue operations. Use when changing a task's content or lifecycle; use animus-subject-operations for backend/kind configuration and animus-queue-management for queue ordering or admission state.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Task Management
@@ -65,8 +65,9 @@ animus subject batch-update --kind task --file patches.json --on-error continue
 
 `--file` takes a JSON items array (bare array or `{"items": [...]}`
 wrapper), max 100 items. Create items: `{"title", "status"?, "priority"?,
-"labels"?, "body"?}`; update items: `{"id", "status"?, "priority"?,
-"labels"?}` with at least one patch field. `--on-error stop` (default)
+"labels"?, "body"?, "data"?}`; update items: `{"id", "status"?, "priority"?,
+"labels"?, "data"?}` with at least one patch field (no title or body; there is
+no `--data` flag on the batch commands). `--on-error stop` (default)
 skips remaining items after the first failure; `continue` runs every item.
 Emits an `animus.cli.batch.result.v1` envelope with per-item results; if
 any item failed the command exits non-zero with the payload under
@@ -128,14 +129,12 @@ fallback heartbeat.
 animus subject update --kind task --id TASK-001 --status blocked --priority p1
 animus subject update --kind task --id TASK-001 --labels backend,urgent
 animus subject update --kind task --id TASK-001 --body "New description"
-animus subject update --kind task --id TASK-001 --title "Renamed" --data '{"git_repo": "acme/api"}'   # v0.7-rc/portal only
+animus subject update --kind task --id TASK-001 --title "Renamed" --data '{"git_repo": "acme/api"}'
 ```
 
-The generic subject CLI exposes status, priority, labels, and `--body`
-(v0.6.0+ — the current 0.6.x write path for long-form content). `--title`
-(rename, v0.7.0-rc.5+) and `--data` (v0.7.0-rc.10+ — JSON merged into the
-subject's `custom` bag, readable by workflow runners) are v0.7-rc/portal
-only — on 0.6.x local installs those flags error. Deeper
+The generic subject CLI exposes status, priority, labels, `--body`, `--title`
+(rename, v0.7.0-rc.5+), and `--data` (v0.7.0-rc.10+ — JSON merged into the
+subject's `custom` bag, readable by workflow runners). Deeper
 backend-specific fields such as checklists, dependency edges, deadlines, or
 assignees stay in the backend plugin's own API if it provides those
 operations.
@@ -154,10 +153,10 @@ unsupported error. There is no MCP delete tool, so deletion is CLI-only.
 
 | Tool | Purpose | Key parameters |
 |------|---------|----------------|
-| `animus.subject.list` | List task subjects with `kind: "task"` | `kind`, `status`, `limit`, `cursor` (page via `next_cursor`), `project_root` |
+| `animus.subject.list` | List task subjects with `kind: "task"` | `kind`, `status`, `query` (title substring), `limit`, `cursor` (page via `next_cursor`), `project_root` |
 | `animus.subject.get` | Fetch one task subject | `kind`, `id`, `project_root` |
-| `animus.subject.create` | Create a task subject | `kind`, `title`, `priority`, `status`, `labels[]`, `body`, `project_root` |
-| `animus.subject.update` | Patch task subject fields | `kind`, `id`, `priority`, `status`, `labels[]`, `project_root` |
+| `animus.subject.create` | Create a task subject | `kind`, `title`, `priority`, `status`, `labels[]`, `body`, `data`, `project_root` |
+| `animus.subject.update` | Patch task subject fields | `kind`, `id`, `title`, `priority`, `status`, `labels[]`, `body`, `data`, `project_root` |
 | `animus.subject.next` | Get the next ready task subject | `kind`, `project_root` |
 | `animus.subject.status` | Set normalized task status | `kind`, `id`, `status`, `project_root` |
 | `animus.subject.batch-create` | Create up to 100 task subjects (`items[]`, `on_error`) | `kind`, `items[]`, `on_error`, `project_root` |
@@ -219,7 +218,9 @@ state:
   clobbering genuine failure reasons. Any non-blocked status transition
   (e.g. `--status ready`) also clears it.
 - Manually-claimed in-progress tasks are no longer re-blocked each tick;
-  in-progress tasks with no workflow self-heal to Ready; a task whose
+  an in-progress task with no workflow and no live runner resets to Ready
+  after `--stale-threshold-hours` (default 24) unless it is human-assigned; a
+  task whose
   terminal workflow died Cancelled projects Cancelled (not Blocked).
 
 ### Workflow Integration
@@ -230,15 +231,15 @@ Typical flow (queue-driven is the default — let the daemon dispatch):
 2. Enqueue it with `animus queue enqueue --subject-id task:TASK-XXX`. This is
    both required and the normal run trigger — the daemon dispatches enqueued
    entries and cron schedules only, and `enqueue` nudges it to pick the entry
-   up immediately. A `ready` status alone is never auto-run. (On 0.6.x local
-   installs both the legacy `--task-id`/`--requirement-id` flags and
-   `--subject-id` (added v0.6.29) work; the legacy flags are removed on the
-   v0.7-rc line, so prefer `--subject-id` with a qualified `kind:ID` — bare
-   ids also work, resolved by the router.)
+   up immediately. A `ready` status alone is never auto-run, and enqueue
+   rejects a task that is not `ready` or `in-progress` (exit 2). Prefer a
+   qualified `kind:ID`; bare ids also work, resolved by the router. v0.7
+   removed the `--task-id`/`--requirement-id` flags here.
 3. Let the running daemon dispatch the enqueued entry (start it with
    `animus daemon start` if it is not already up). Prefer this path for normal
-   task execution — it respects the daemon's pool size and scheduling.
-4. Inspect execution with `animus queue list`, `animus workflow list --task-id TASK-XXX` (on the v0.7-rc line use `--subject-id task:TASK-XXX` — the filter matches the stored **qualified** id, so a bare `TASK-XXX` returns nothing), `animus history task --task-id TASK-XXX` (history keeps its `--task-id` flag), `animus output read`, and `animus output phase-outputs`.
+   task execution — it respects the daemon's scheduling and capacity (at most
+   min(`pool_size`, 5) concurrent queued workflows).
+4. Inspect execution with `animus queue list`, `animus workflow list --subject-id task:TASK-XXX` (an exact match on the stored **qualified** id, so a bare `TASK-XXX` returns nothing), `animus history task --task-id TASK-XXX` (history keeps its `--task-id` flag), `animus output read`, and `animus output phase-outputs`.
 
 `animus workflow run <workflow-ref> --subject-id task:TASK-XXX` is the
 **ad-hoc** alternative: it runs one workflow directly, bypassing the queue

@@ -10,8 +10,8 @@ changes.
 |------|----------------|
 | `animus.agent.list` | `project_root` |
 | `animus.agent.get` | `id`, `project_root` |
-| `animus.agent.run` | `tool`, `model`, `prompt`, `cwd`, `timeout_secs`, `context_json`, `runtime_contract_json`, `detach`, `run_id`, `project_root` |
-| `animus.agent.control` | `run_id`, `action` (`pause`, `resume`, `terminate`) |
+| `animus.agent.run` | `tool`, `model`, `prompt`, `cwd`, `timeout_secs`, `context_json`, `runtime_contract_json`, `detach`, `run_id`, `project_root` — blocks until the run ends, even with `detach` (default true) |
+| `animus.agent.control` | `run_id`, `action`, `project_root` — always fails with `unavailable` in rc.55; use `animus.workflow.pause` / `resume` / `cancel` |
 | `animus.agent.status` | `run_id` |
 | `animus.agent.memory.get` | `agent`, `project_root` |
 | `animus.agent.memory.append` | `agent`, `text`, `source`, `project_root` |
@@ -46,7 +46,8 @@ response?, answer }` where `answer` is a readable join kept for back-compat.
 At least one of `question` / `questions` must be present.
 
 An agent profile's `approval_policy` can auto-allow or auto-deny without
-escalating. Both tools operate on the server's own project scope and take no
+escalating; its patterns match the tool name (`Bash`), not the shell command.
+Both tools operate on the server's own project scope and take no
 `project_root`. The agent identity can be pinned with
 `animus mcp serve --agent-id <ID>` (or `ANIMUS_MCP_AGENT_ID`), making the
 payload `agent_id` ignored so an agent cannot claim a sibling profile.
@@ -84,17 +85,18 @@ equivalent is `animus agent interactions {list, show, answer}`.
 When `animus.interactions.answer` resolves a suspend-mode record, it triggers
 the workflow resume with the decision as feedback; a resume failure never
 fails the answer and the response carries a `workflow_resume.guidance`
-command instead.
+command instead. In rc.55 that text omits a required flag: run
+`animus workflow resume --id <id>`.
 
 ## Daemon management
 
-The MCP daemon tools cover runtime state. CLI-only startup helpers such as
-`animus daemon preflight`, `--auto-install`, and `--skip-preflight` are not
-exposed on `animus.daemon.start`.
+The MCP daemon tools cover runtime state. `animus daemon preflight` is
+CLI-only; `animus.daemon.start` runs the same check and accepts `auto_install`
+and `skip_preflight`.
 
 | Tool | Key parameters |
 |------|----------------|
-| `animus.daemon.start` | `pool_size` (alias `max_agents`), `interval_secs`, `stale_threshold_hours`, `max_tasks_per_tick`, `phase_timeout_secs`, `startup_cleanup`, `reconcile_stale`, `project_root` |
+| `animus.daemon.start` | `pool_size` (alias `max_agents`), `interval_secs`, `stale_threshold_hours`, `max_tasks_per_tick`, `phase_timeout_secs`, `startup_cleanup`, `reconcile_stale`, `auto_install`, `skip_preflight`, `project_root` |
 | `animus.daemon.stop` | `project_root` |
 | `animus.daemon.status` | `project_root` |
 | `animus.daemon.health` | `project_root` — payload carries a `healthy` boolean verdict and `provider_plugins_healthy` |
@@ -104,7 +106,7 @@ exposed on `animus.daemon.start`.
 | `animus.daemon.agents` | `project_root` |
 | `animus.daemon.logs` | `limit`, `search`, `project_root` |
 | `animus.daemon.config` | `project_root` |
-| `animus.daemon.config-set` | `pool_size` (alias `max_agents`), `interval_secs`, `max_tasks_per_tick`, `stale_threshold_hours`, `phase_timeout_secs`, `max_daily_usd` (fleet daily spend cap; non-positive persists as explicit uncapped; v0.7-rc/portal only — absent on 0.6.x local installs), `notification_config_json`, `notification_config_file`, `clear_notification_config`, `project_root` |
+| `animus.daemon.config-set` | `pool_size` (alias `max_agents`), `interval_secs`, `max_tasks_per_tick`, `stale_threshold_hours`, `phase_timeout_secs`, `max_daily_usd` (fleet daily spend cap; non-positive persists as explicit uncapped; v0.7+), `silent_threshold_mins`, `notification_config` (structured; preferred over the next two), `notification_config_json`, `notification_config_file`, `clear_notification_config`, `project_root` |
 | `animus.daemon.observe` | `since`, `source` (`logs`/`events`/`stream`/`workflow`), `workflow_id`, `limit`, `project_root` |
 
 `animus.daemon.observe` is the observability front-door: it returns the
@@ -120,15 +122,12 @@ running.
 | `animus.budget.get` | `project_root` — fleet daily cap, rolling-24h spend, remaining headroom, exceeded/dispatch-paused flags, plus every configured per-workflow/per-phase cap. Works offline |
 | `animus.budget.set` | `max_daily_usd`, `clear`, `project_root` — set or clear the fleet daily cap (wraps `daemon config --max-daily-usd`; hot-reloaded; `{clear: true}` uncaps) |
 
-`animus.budget.get` / `animus.budget.set` are v0.7-rc/portal only — 0.6.x
-local installs expose just `animus.cost.decisions` (use the CLI's
-`animus daemon config --max-daily-usd` there instead).
+`animus.budget.get` / `animus.budget.set` need CLI v0.7+.
 
 `animus.cost.decisions` lists recorded budget-cap breaches from the scoped
-breach log. Works offline. On the rc/portal line a latched fleet-cap breach
-also flips `animus.daemon.health` to Degraded with `dispatch_paused` /
-`daily_cap_exceeded` fields (on 0.6.x the latch appears under the health
-payload's `budget_enforcement.daily_cap` instead).
+breach log. Works offline. A latched fleet-cap breach also flips
+`animus.daemon.health` to Degraded with `dispatch_paused` /
+`daily_cap_exceeded` fields.
 
 ## Subject tools
 
@@ -140,7 +139,7 @@ accepts an optional `project_root` parameter.
 
 | Tool | Key parameters |
 |------|----------------|
-| `animus.subject.list` | `kind`, `status`, `limit` (default 50; `0` = uncapped), `cursor` — the result carries `next_cursor` (+ `total` when the backend reports it); page until `next_cursor` is null instead of raising `limit` |
+| `animus.subject.list` | `kind`, `status`, `query` (title substring; returns no cursor), `limit` (default 50; `0` = uncapped), `cursor` — the result carries `next_cursor` (+ `total` when the backend reports it); page until `next_cursor` is null instead of raising `limit` |
 | `animus.subject.get` | `kind`, `id` (wire id `<kind>:<native_id>`) |
 | `animus.subject.create` | `kind`, `title`, `priority`, `status`, `labels[]`, `body`, `data` (JSON custom fields → the subject's `custom` bag) |
 | `animus.subject.update` | `kind`, `id`, `title`, `priority`, `status`, `labels[]`, `body`, `data` |
@@ -149,10 +148,8 @@ accepts an optional `project_root` parameter.
 | `animus.subject.batch-create` | `kind`, `items[]` (`title`, `status`, `priority`, `labels[]`, `body`, `data`), `on_error` |
 | `animus.subject.batch-update` | `kind`, `items[]` (`id`, `status`, `priority`, `labels[]`, `data`), `on_error` |
 
-`title` on `animus.subject.update` (rename) and the `data` param on
-`create`/`update`/`batch-create`/`batch-update` are v0.7-rc/portal only —
-0.6.x local installs accept `body` but not `title`/`data` on these tools
-(matching the CLI, where `--title`/`--data` are rc-only).
+CLI 0.6.x lacks `title` on `animus.subject.update` and `data` on the write
+tools.
 
 The batch tools dispatch up to 100 items per call through the same code paths
 as the single-item tools; `on_error` is `"stop"` (default) or `"continue"`.

@@ -3,7 +3,7 @@ name: animus-project-history-git
 description: Inspect Animus execution history, Git repository and worktree state, repo-scope resolution, and destructive-operation approval records. Use for post-run forensics, worktree housekeeping, history cleanup, or approval round-trips; use animus-observability for live runtime evidence and animus-environment-operations for remote coder nodes.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # History, Git Inspection, and Approvals
@@ -45,9 +45,10 @@ animus history cleanup --days 30
 - History records carry a `run_id` when resolvable — pivot into the run's
   raw output with `animus output read --run-id <id>` (forensic chain:
   history → run events → artifacts via `animus output artifacts`).
-- `history cleanup` removes history records only. Reclaiming run disk
-  (runs/, artifacts/, checkpoints) is `animus workflow prune` /
-  `animus workflow delete` — dry-run by default, `--yes` to delete.
+- `history cleanup` trims only a legacy record store and normally removes
+  nothing. History comes from the workflow journal; to remove old runs from
+  history and disk use `animus workflow prune` / `animus workflow delete` —
+  dry-run by default, `--yes` to delete.
 
 History replaced the retired `animus errors` surface for post-run
 investigation.
@@ -55,23 +56,34 @@ investigation.
 ## Git Inspection
 
 ```bash
-animus git repo list                          # registered repositories
-animus git worktree list --repo <name|path>   # repository worktrees
+animus git repo list                        # "current" plus any legacy registry entries
+animus git worktree list --repo current     # repository worktrees
 ```
 
-Prune managed task worktrees for done/cancelled tasks (keeps its approval
-gate — see below):
+`git worktree prune` removes managed worktrees of done/cancelled tasks, but it
+reads task status from the legacy in-tree task store only. When tasks live in a
+`subject_backend` plugin (the normal 0.7 setup) it finds no candidates. Always
+dry-run first:
 
 ```bash
-animus git worktree prune --repo <name|path> --dry-run
-animus git worktree prune --repo <name|path> --confirmation-id <id>
-animus git worktree prune --repo <name|path> --confirmation-id <id> \
+animus git worktree prune --repo current --dry-run
+```
+
+If it lists none, clean up by hand: confirm that the subject is finished with
+`animus subject get`, check `git -C <path> status`, then run
+`git worktree remove <path>`. If it lists candidates, prune with an approval
+(see below):
+
+```bash
+animus git worktree prune --repo current --confirmation-id <id>
+animus git worktree prune --repo current --confirmation-id <id> \
   --delete-remote-branch --remote origin
 ```
 
-`--repo` accepts a registered repo name or a path. For everything else
-(status, branches, commits, pushes), use plain `git`; Animus no longer
-wraps those operations.
+Prune uses `git worktree remove --force`, so uncommitted work is lost. `--repo`
+accepts `current` (or `.`) or a path; no command registers repo names. For
+everything else (status, branches, commits, pushes), use plain `git`; Animus no
+longer wraps those operations.
 
 v0.7 note: worktree pruning covers **locally managed** task worktrees.
 Runs pinned to an execution environment materialize their workspaces inside
@@ -89,13 +101,14 @@ for the appropriate cancellation, retention, or residual-cleanup path.
 
 `animus approval` (formerly `git confirm`; the hidden alias was removed in
 v0.5.14) manages the records gating destructive operations.
-`git worktree prune` refuses to run until an approved `prune_worktrees`
-record exists and its id is passed via `--confirmation-id`:
+When `git worktree prune` has candidates, it refuses to run until an approved
+`prune_worktrees` record exists and its id is passed via `--confirmation-id`.
+The record's `--repo-name` must match the `--repo` value you prune with:
 
 ```bash
-animus approval request --operation-type prune_worktrees --repo-name billing-api
+animus approval request --operation-type prune_worktrees --repo-name current
 animus approval respond --request-id <id> --approve --comment "OK to prune"
-animus git worktree prune --repo billing-api --confirmation-id <id>
+animus git worktree prune --repo current --confirmation-id <id>
 animus approval outcome --request-id <id> --success --message "pruned"
 ```
 
@@ -116,7 +129,6 @@ animus approval outcome --request-id <id> --success --message "pruned"
 
 - Always `--dry-run` a worktree prune first; never prune worktrees with
   user changes unless the user approved that exact action.
-- Keep `history cleanup` conservative; default retention is 30 days.
 - Triage combo: `animus status`, `animus daemon health`,
   `animus history recent`.
 - All verbs answer `--json` with the `animus.cli.v1` envelope; exit codes

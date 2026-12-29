@@ -1,5 +1,45 @@
 # Changelog
 
+## 3.3.1 — 2026-12-28
+
+Full audit of the skills against animus-cli **v0.7.0-rc.55** (runner 0.4.74,
+queue 0.4.0, Railway environment 0.4.33). 28 of 31 skills now target rc.55.
+Not re-audited: `animus-portal-operations` (rc.52), `document-author` and
+`transcript-cleanup` (rc.50).
+
+### Fixed
+- **Local use:** the skills no longer describe v0.7 features as Portal-only or
+  "local" as 0.6.x. `--subject-id`, `environment`, the budget tools, and
+  `subject update --title/--data` work on any v0.7 CLI.
+- **Approval rules:** `approval_policy` patterns match the tool name (`Bash`),
+  not the shell command. The old `auto_deny: ["git.push*"]` example did not
+  block a push. If you copied it, use `default: ask` and leave `Bash` out of
+  `auto_allow`.
+- **Budgets:** documented that rework spend is undercounted, and that resuming
+  a paused run without raising its cap leaves it uncapped. Token caps must be
+  written without underscores (`1000000`).
+- **Setup and packs:** the starter workflows now validate. The first-party
+  `animus.task`, `animus.requirement`, and `animus.review` packs need agents
+  and phases that rc.55 no longer ships; the skills say how to supply or
+  disable them.
+- **Daemon start:** rc.55 needs queue plugin v0.4.0 or later, and
+  `install-defaults` does not upgrade an older one. The fix command is included.
+- **Commands:** `workflow list` uses `--subject-id`, `agent control` is
+  documented as unavailable, `agent run --detach` still blocks, and per-user
+  chat uses `--actor-json`.
+- **Plugin security:** `animus install` / `animus add` auto-trust unknown
+  publishers on an interactive terminal. Daemon discovery skips project-local
+  plugins, but dispatch falls back to a workflow runner in
+  `<project>/.animus/plugins/` when none is discovered, so don't use
+  `--skip-preflight` in a repo you did not write.
+- **Validation:** `workflow config validate` exits 0 even when the config is
+  invalid, so the skills now check `data.valid`.
+
+### Changed
+- MCP parameter tables match the live rc.55 tool schemas.
+- Workflow references state which YAML fields the local config plugin drops
+  and which fields parse without having any effect.
+
 ## 3.3.0 — 2026-12-28
 
 Remote-node and Portal operations audit. 14 skills target animus-cli

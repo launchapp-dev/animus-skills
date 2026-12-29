@@ -3,7 +3,7 @@ name: animus-mcp-setup
 description: Connect Claude Code, Codex, Cursor, OpenCode, or another MCP host to `animus mcp serve`, including `.mcp.json`, permissions, verification, and connection troubleshooting. Use when the host cannot discover or call Animus; use animus-mcp-servers-for-agents for MCP servers consumed inside Animus agent runs.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # MCP Server Setup
@@ -52,7 +52,7 @@ If the launch environment strips `PATH`, pin the binary returned by
 
 ### Serve flags
 
-`animus mcp serve` accepts four flags worth knowing:
+`animus mcp serve` accepts five flags worth knowing:
 
 - `--management` — also exposes the `animus.interactions.*` inbox tools
   (list/answer pending agent questions and approvals). Off by default so
@@ -73,14 +73,17 @@ If the launch environment strips `PATH`, pin the binary returned by
   trusted host from the authenticated run — never from agent output,
   workflow YAML, or subject content. Omitted = global scope (system /
   local runs).
+- `--require-actor` — refuses to start unless a valid `--actor-json` is
+  supplied. Use it on hosts that serve more than one user.
 
 The pins are appended automatically on the agent-injection paths
 (`animus agent run --agent`, workflow phases); set them yourself only when
 hand-wiring a server for a known agent.
 
-An actor-bound server exposes an allowlisted subset, not every global tool.
-In rc.52 all four `animus.environment.*` tools are management-only and removed
-from that subset. `--management` adds the interaction inbox; it does not
+An actor-bound server exposes an allowlisted subset, not every global tool. It
+drops `queue.*`, `daemon.*`, `environment.*`, `logs.*`, `plugin.*`, `skill.*`,
+`memory.*`, `cost.*`, `budget.*`, `agent.run` and `output.tail`, all of which
+the default server has. `--management` adds the interaction inbox; it does not
 remove actor restrictions. Do not strip a run's actor binding to recover a
 missing tool. The hosted Portal has its own flat-named catalogue; inspect it
 separately using [Portal operations](../animus-portal-operations/SKILL.md).
@@ -96,7 +99,8 @@ Restart the assistant after creating or editing `.mcp.json`, then test:
 
 1. Call `animus.daemon.status`.
 2. Call `animus.subject.list` with `{ "kind": "task", "limit": 5 }`.
-3. Call `animus.workflow.config.validate`.
+3. Call `animus.workflow.config.validate` and check `valid` in the result; an
+   invalid config is not returned as a tool error.
 
 If subject tools fail with a missing backend, the error's `remediation`
 payload carries the exact install command. Typically:
@@ -109,7 +113,11 @@ animus daemon preflight
 (Flagless `install-defaults` installs the active flavor's full required set —
 provider, both subject backends, transport, workflow runner, queue, and the
 `config_source` plugin (`launchapp-dev/animus-config-yaml`, mandatory since
-v0.6 for the daemon to start) — as of v0.5.14.)
+v0.6 for the daemon to start).)
+
+If preflight reports a role with a `reason`, the installed plugin is too old
+and `install-defaults` skips it. Run the printed fix, e.g.
+`animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force`.
 
 ## Available Tool Groups
 
@@ -123,11 +131,11 @@ Families and their purposes:
 | `animus.agent.*` | 12 | Agent runs, profiles, memory, messages, ask/approval escalation |
 | `animus.interactions.*` | 2 | List/answer pending agent questions and approvals (`mcp serve --management` only) |
 | `animus.daemon.*` | 12 | Daemon lifecycle, monitoring, and the `observe` front-door |
-| `animus.cost.*` / `animus.budget.*` | 3 | Breach log (`cost.decisions`) + fleet budget get/set (`budget.get`/`budget.set`; `budget.*` is v0.7-rc/portal only — not on 0.6.x local installs) |
+| `animus.cost.*` / `animus.budget.*` | 3 | Breach log (`cost.decisions`) + fleet budget get/set (`budget.get`/`budget.set`, v0.7+) |
 | `animus.subject.*` | 8 | Task, requirement, and external subject CRUD plus batch create/update |
 | `animus.queue.*` | 7 | Dispatch queue management (bulk `subject_ids[]` on hold/release/drop) |
 | `animus.workflow.*` | 22 | Workflow execution, phases, gate approve/reject, checkpoints (12 runtime) plus definitions/config, including the config write-back subgroup `config.set` / `config.agent-set` / `config.agent-remove` / `config.workflow-set` / `config.workflow-remove` (10 definition/config) |
-| `animus.environment.*` | 4 | Management-only `list`, `get`, `teardown`, `reap` on v0.7 CLI MCP; excluded from actor-bound servers. rc.52 default reap consults journal liveness; these names do not imply hosted Portal wrappers. |
+| `animus.environment.*` | 4 | `list`, `get`, `teardown`, `reap` on the default v0.7+ CLI server (no `--management` needed); excluded from actor-bound servers. Default reap consults journal liveness; these names do not imply hosted Portal wrappers. |
 | `animus.output.*` | 6 | Run output, JSONL, monitor, artifacts |
 | `animus.logs.*` | 1 | Active log backend tailing |
 | `animus.skill.*` | 5 | Skill list, resolve, search, create, update (project or user scope) |
@@ -253,17 +261,17 @@ argv. Details live in `docs/reference/mcp-oauth.md` in the animus-cli repo.
 - Check `enableAllProjectMcpServers: true` in Claude settings.
 - Restart again after upgrading `animus`; many clients cache the tool list.
 - `animus.interactions.*` only appear with `--management`.
-- Actor-bound runs intentionally omit global management tools, including
-  environment cleanup. Inspect the serving context before treating omission
-  as a connection failure. Use an authorized management connection for the
-  target deployment; a local CLI server is not automatically the hosted
+- Actor-bound runs intentionally omit global tools, including environment
+  cleanup. Inspect the serving context before treating omission as a
+  connection failure. Use an authorized server without an actor binding for
+  the target deployment; a local CLI server is not automatically the hosted
   Portal's management context.
 
 ### Subject calls fail
 
 - Read the error's `remediation.install_command` — it names the exact fix.
 - Run `animus plugin install-defaults`.
-- Run `animus daemon preflight` and install any reported missing plugins.
+- Run `animus daemon preflight` and run the `fix` it prints for each role.
 
 ### "project_root" errors
 

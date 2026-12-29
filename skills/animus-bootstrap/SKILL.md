@@ -3,7 +3,7 @@ name: animus-bootstrap
 description: Turn a project idea into a complete Animus operating model by interviewing the user and creating vision, principles, registry, agents, phases, workflows, schedules, scripts, and a first task. Use only when the user explicitly asks for full project bootstrap; use animus-setup for a minimal existing-repository setup and animus-getting-started for a guided first run.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Bootstrap
@@ -45,7 +45,8 @@ A complete bootstrap normally produces:
 5. Write or merge artifacts without overwriting unrelated project-owned
    content. Respect the installed kernel/plugin/runner versions and the actual
    config authority.
-6. Validate the effective configuration, start or reload the daemon only when
+6. Validate the effective configuration (gate on `data.valid`; the command
+   exits 0 even when invalid), start or reload the daemon only when
    authorized, and run one bounded canary task. Inspect decisions and terminal
    evidence rather than treating process exit alone as success.
 7. Hand off what was created, what remains intentionally manual, operational

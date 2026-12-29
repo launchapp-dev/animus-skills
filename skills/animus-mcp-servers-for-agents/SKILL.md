@@ -3,7 +3,7 @@ name: animus-mcp-servers-for-agents
 description: Define and bind external MCP servers such as Context7, package-version, memory, or GitHub to agents executed by Animus. Use when configuring the tools available inside an agent run; use animus-mcp-setup to connect a host harness to Animus itself and animus-mcp-tools to look up Animus tool names.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # MCP Servers for Animus Agents
@@ -45,7 +45,7 @@ this skill does.)
 Each entry picks exactly one transport via `transport:`:
 
 - `stdio` (default when omitted) — requires `command:`; optional `args:` and `env:`. `url` must not be set.
-- `http` — requires `url:` (an `http://` or `https://` endpoint). `command`, `args`, and `env` must not be set.
+- `http` — requires `url:` (an `http://` or `https://` endpoint). `command` and `args` must not be set; `env` is allowed only together with an `oauth:` block.
 
 ```yaml
 mcp_servers:
@@ -56,7 +56,19 @@ mcp_servers:
 
 Optional per-server fields: `config:` (arbitrary key-value config passed to the server) and `tools:` (declared tool-name list — schema-validated but not currently enforced as a runtime filter, so don't rely on it to restrict access).
 
-Secrets in `env:` blocks: use `${VAR}` interpolation (`${VAR:-default}`, `${VAR:?error}`) rather than literal values. Resolution checks the process environment first, then OS keychain entries set via `animus secret set <KEY>` (preferred for credentials).
+Never write credentials as literal `env:` values. Declare them under `secrets:` and reference `${secret.<name>}`, which resolves at spawn time from the process environment, then the `animus secret set <KEY>` store:
+
+```yaml
+secrets:
+  search_key: { env: SEARCH_API_KEY }
+mcp_servers:
+  search:
+    command: npx
+    args: ["-y", "<search-mcp-package>"]
+    env: { SEARCH_API_KEY: "${secret.search_key}" }
+```
+
+`${VAR}` (`${VAR:-default}`, `${VAR:?error}`) uses the same lookup but resolves when the config loads, so keep it for non-secret values. `animus agent run` and `animus chat` leave out a stdio server whose `env` holds a resolved value; use an http server with `oauth:` there.
 
 ### 2. Bind servers to agent profiles
 
@@ -93,11 +105,12 @@ servers route through the proxy with the bearer injected, never printed.
 Tell agents what tools are available and when to use them:
 
 ```yaml
-implementer:
-  system_prompt: |
-    TOOLS: You have access to context7 MCP tools. Before writing code
-    that uses external libraries, use resolve-library-id and
-    get-library-docs to look up the CURRENT API.
+agents:
+  implementer:
+    system_prompt: |
+      TOOLS: You have access to context7 MCP tools. Before writing code
+      that uses external libraries, use resolve-library-id and
+      query-docs to look up the CURRENT API.
 ```
 
 ## OAuth-Protected HTTP Servers
@@ -146,7 +159,7 @@ A tool whose CLI cannot speak MCP receives no MCP wiring.
 
 Up-to-date, version-specific library documentation. Prevents hallucinated APIs.
 
-**Tools:** `resolve-library-id`, `get-library-docs`
+**Tools:** `resolve-library-id`, `query-docs`
 
 **Best for:** implementer, architect, docs-writer, researcher
 
@@ -184,12 +197,12 @@ Structured GitHub operations as MCP tools.
 
 **Best for:** planner, reviewer, reconciler
 
-**Why:** Mostly redundant with `gh` CLI (already in tools_allowlist). Useful for structured PR data (reviews, checks, mergeable status) without parsing CLI output.
+**Why:** Mostly redundant with the `gh` CLI. Useful for structured PR data (reviews, checks, mergeable status) without parsing CLI output.
 
 ### Skipped Servers
 
 - **Filesystem MCP** — redundant with Claude Code's native Read/Write/Glob/Grep
-- **Fetch MCP** — redundant with WebFetch already in tools_allowlist
+- **Fetch MCP** — redundant with Claude Code's native WebFetch
 - **Rust-docs MCP** — only useful for Rust projects
 - **SonarQube MCP** — requires external infrastructure
 
@@ -212,11 +225,6 @@ devops              x
 
 ## Tools Allowlist
 
-MCP server tools are separate from the `tools_allowlist`. The allowlist controls which shell programs command phases can invoke. MCP tools are controlled per-agent via the `mcp_servers` binding.
+MCP server tools are separate from the `tools_allowlist`. The allowlist controls which programs command phases can invoke; it grants agents nothing. It must be non-empty even with no command phases, and every command-phase `program` must be in it. MCP tools are controlled per-agent via the `mcp_servers` binding.
 
-To enable web search for agents, add to `tools_allowlist`:
-```yaml
-tools_allowlist:
-  - WebSearch
-  - WebFetch
-```
+Web search is on by default for `codex` agents in workflow phases. Set `web_search: false` on the agent to turn it off.

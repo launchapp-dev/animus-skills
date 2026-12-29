@@ -3,7 +3,7 @@ name: animus-skill-authoring
 description: Create or update Animus runtime skill definitions in YAML, including prompts, tool policies, capabilities, adapters, registries, and project/user scope. Use for `.animus` skill definitions consumed by Animus agents; do not use for Codex, Claude Code, or Agent Skills `SKILL.md` packages.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Skill Authoring
@@ -40,14 +40,14 @@ skills:
 
 1. Decide whether the skill is primarily about prompt shaping, tool access, model selection, or capability flags.
 2. Scaffold with `animus skill create --name <slug> --description "..." --prompt "..."` (project scope by default; `--user` for cross-project), or start with the smallest viable YAML shape.
-3. Add `prompt.directives` before reaching for a full `prompt.system` override.
-4. Keep tool policies tight and explicit.
+3. Add `prompt.directives` before reaching for a long `prompt.system`. `prompt.system` is appended to the agent's system prompt; it does not replace it.
+4. Keep tool policies tight and explicit. On workflow phases a skill's `tool_policy` replaces the agent profile's policy instead of merging with it, so repeat the agent's `deny` entries.
 5. Add adapters only when the behavior must differ by CLI tool.
 6. After a workflow run, verify the skill actually applied with `animus output phase-outputs --workflow-id <id>` — its Skills block shows requested vs applied (with contribution kinds) vs missing.
 
 ## Where skills apply
 
-- **Workflow phases** — `phases.<id>.skills` and `agents.<id>.skills` resolve daemon-side at dispatch (union, phase entries first). The daemon stages resolved definitions in a per-run directory and passes `ANIMUS_PHASE_SKILLS_DIR`. Broker preparation can sync that directory through `skills_sync_dir` metadata; whole-run remote sessions in runner 0.4.74 sync staged files before `exec_session`. Verify requested/applied/missing records instead of assuming a local installation reached the node. The former JSON environment payload was removed because large values could prevent process spawn. A missing skill name records a warning plus `missing` metadata rather than failing autonomous dispatch. Typo'd explicit `skills:` names also warn at `animus workflow config validate` / `compile` time.
+- **Workflow phases** — `phases.<id>.skills` and `agents.<id>.skills` resolve daemon-side at dispatch (union, phase entries first). The daemon stages resolved definitions in a per-run directory and passes `ANIMUS_PHASE_SKILLS_DIR`. Broker preparation can sync that directory through `skills_sync_dir` metadata; whole-run remote sessions in runner 0.4.74 sync staged files before `exec_session`. Verify requested/applied/missing records instead of assuming a local installation reached the node. The former JSON environment payload was removed because large values could prevent process spawn. A missing skill name records a warning plus `missing` metadata rather than failing autonomous dispatch. Typo'd explicit `skills:` names also warn at `animus workflow config validate` / `compile` time (`validate` exits 0 either way; read `data.warnings`).
 - **Ad-hoc runs** — `animus agent run --skill <name>` and `animus chat send --skill <name>` apply the FULL skill: prompt prefix/suffix/directives wrap the prompt, `prompt.system` rides the session system prompt, `extra_args` / `env` / `codex_config_overrides` graft onto the launch, and the skill's `model` / `timeout_secs` apply when not explicitly given. An unknown `--skill` name is an error here. Precedence: explicit CLI flags / context-json > skill > defaults; a caller-supplied `--runtime-contract-json` disables skill application entirely.
 
 Source precedence on both paths: project > user > installed > agent-host (prompt-text-only).
@@ -64,6 +64,7 @@ seed must be advanced through its release path for durable delivery. See
 3. Restrict destructive tools by default unless the skill is explicitly mutating.
 4. Put project-specific skills in `.animus/config/skill_definitions/`.
 5. Put personal preferences in `~/.animus/config/skill_definitions/`.
-6. Tag skills for discoverability only when tags add real value.
+6. Check that a definition loaded, and from which source, with `animus skill info --name <name>`. An invalid file is skipped with only a stderr warning.
+7. Tag skills for discoverability only when tags add real value.
 
 If the task expands into registry operations or a complex schema question, open the matching reference file instead of reading all references preemptively.

@@ -25,9 +25,10 @@ imports audited) and warns about keys declared in `.env.example` but unset.
 
 ### `.animus/config.json`
 
-Repository-local config created by `animus init`. It holds **only** the
-optional `auto_update` block (self-update mode/interval/channel) and optional
-CLI settings such as `default_subject_kind` and a project `mcp_servers` map.
+Repository-local config, created on first use with
+`default_subject_kind: "task"`. It can also hold the `auto_update` block
+(self-update mode/interval/channel), a project `mcp_servers` map, `metrics`,
+and `secrets`.
 It carries **no daemon runtime settings** — those live in the repo-scoped
 `~/.animus/<repo-scope>/daemon/pm-config.json`, written by
 `animus daemon config`.
@@ -47,9 +48,12 @@ Hand-authored workflow sources. Typical uses:
   and resolved at consume/spawn time since v0.6 (env first, then the
   `animus secret` keychain store) — the reference passes through config
   parsing verbatim; resolved values never land in compiled artifacts.
-- Declare execution-environment surfaces (v0.7-rc/portal only — not on
-  0.6.x local installs): `workspaces:`, `environment_routing:`, and
-  workflow/phase `environment:` / `workspace:` fields.
+- Declare execution-environment surfaces (v0.7+): `workspaces:`,
+  `environment_routing:`, and workflow/phase `environment:` / `workspace:`
+  fields. The default local config source (`animus-config-yaml` v0.1.0)
+  silently drops these, along with `publication` and
+  `runtime.retry_on` / `no_retry_on`. Confirm a field survived with
+  `animus --json workflow config get`.
 
 Use:
 
@@ -59,8 +63,16 @@ animus workflow config validate
 animus workflow config compile
 ```
 
+`validate` exits 0 even when the config is invalid, so gate on the payload:
+`animus --json workflow config validate | jq -e '.data.valid'`. Every config
+needs a non-empty top-level `tools_allowlist`, and every command-phase
+`program` must be in it.
+
 `validate` / `compile` also report declared-but-unenforced fields and
 unresolvable explicit `skills:` names in a `warnings` array.
+`validate --file <PATH|->` checks a *compiled* config document without touching
+live state. Don't point it at `.animus/workflows.yaml`: it doesn't read the
+authoring keys `agents:` / `phases:` and ignores unknown keys.
 
 **Config sourcing is a plugin since v0.6.0:** the kernel no longer parses
 `.animus/*.yaml` in the runtime load path — the base WorkflowConfig comes
@@ -79,7 +91,7 @@ broadcasts `config_reload_failed` instead of crashing. Manual trigger:
 Sources that advertise `config_write` also accept CLI write-back:
 `animus workflow config set / agent-set / agent-remove / workflow-set /
 workflow-remove` edit the base config without touching YAML by hand
-(`phase-set` is v0.7-rc only — not on 0.6.x local installs).
+(`phase-set` needs v0.7+).
 
 ### `.animus/skills/<name>/SKILL.md`
 
@@ -90,10 +102,12 @@ prompt-text-only probes.
 
 ### `.animus/plugins/`, `.animus/plugins.lock`, `.animus/plugins.yaml`
 
-Project-scoped plugin triple, populated by `animus install` (from
-`animus.toml`) or `animus plugin install --project` (same flag on
-`uninstall` / `update`): binaries in `.animus/plugins/`, the **lockfile**
-`.animus/plugins.lock`, and a registry `.animus/plugins.yaml`.
+Project-scoped plugin triple: binaries in `.animus/plugins/`, the **lockfile**
+`.animus/plugins.lock`, and a registry `.animus/plugins.yaml`. Plain
+`animus install` / `animus add` write only the lock here and put binaries in
+the global `~/.animus/plugins/`. `animus install --locked` (with a project
+lock) and `animus plugin install --project` (same flag on `uninstall` /
+`update`) put binaries here too.
 
 **The lock is the source of truth (v0.6.9+):** `plugins.yaml` is a derived
 projection regenerated from the lock on every mutating op — never hand-edit
@@ -105,8 +119,10 @@ on macOS drives a verified `--locked` install in a linux container.
 
 Project installs run the identical integrity pipeline as global installs
 (sha256, cosign policy, publisher TOFU, fail-closed lockfile) and **shadow**
-same-named global installs during discovery (`animus plugin list` shows a
-`SCOPE` column and a `shadowed` array). Commit `animus.toml` and
+same-named global installs in `animus plugin list` (`SCOPE` column and
+`shadowed` array). Daemon plugin discovery skips this directory: start the
+daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"` to use project
+binaries, and note that a same-named global install still wins. Commit `animus.toml` and
 `.animus/plugins.lock` (`animus plugin lock verify` sweeps both global and
 project roots); never commit binaries — `animus init` and project installs
 write a `.animus/.gitignore` covering `plugins/`.
@@ -155,7 +171,7 @@ Mutable project runtime state lives outside the repo:
 ├── artifacts/<run-id>/
 ├── state/
 │   └── pack-selection.v1.json
-├── workflow-environments/        # v0.7-rc/portal only: environment-broker lease records (<run_id>.json)
+├── workflow-environments/        # v0.7+: environment-broker lease records (<run_id>.json)
 └── worktrees/
 ```
 
@@ -175,8 +191,8 @@ Key files:
   the file. The compiled *workflow* config (`animus.workflow-config.v2`) is
   **in-memory only** — an on-disk `config/workflow-config.v2.json` is a hard
   load error, not a cache.
-- `workflow-environments/<run_id>.json` (v0.7-rc/portal only) are durable
-  broker leases keyed by workflow run ID. On rc.52, startup can adopt a Ready
+- `workflow-environments/<run_id>.json` (v0.7+) are durable broker leases
+  keyed by workflow run ID. Startup can adopt a Ready
   lease claimed by a matching Running checkpoint; it tears down unclaimed
   complete handles and retains failed cleanup obligations. Whole-run remote
   sessions can instead record handles in phase-session checkpoints, so a
@@ -185,7 +201,8 @@ Key files:
 - `interactions/` stores pending agent questions/approvals
   (`animus agent interactions`).
 - `mcp-oauth-cache/<server>.json` caches resolved OAuth tokens for
-  HTTP MCP servers (`0600` on Unix).
+  HTTP MCP servers (`0600` on Unix); `authorization_code` tokens are in the
+  OS keychain instead.
 - `runs/<run-id>/` and `artifacts/<run-id>/` are never auto-deleted —
   reclaim disk with `animus workflow prune` / `animus workflow delete`.
 - `runs/<run-id>/skills/definitions/` is the isolated skill-definition set
@@ -216,7 +233,8 @@ animus daemon config --max-daily-usd 50 --silent-threshold-mins 20
 
 Fleet knobs: `--max-daily-usd` is a rolling-24h fleet cost cap (pass `0` to
 clear); `--silent-threshold-mins` (default 20) bounds how long a run may go
-without output before it is flagged. There is no `--auto-run-ready` knob.
+without output before it is flagged (`0` disables it). There is no
+`--auto-run-ready` knob.
 
 MCP: `animus.daemon.config-set`
 
@@ -258,7 +276,9 @@ and workflow/phase completions. `interval_secs` (default 5) is only the
 paces the heavier housekeeping sweeps. Concurrency knobs: `pool_size` caps
 steady-state concurrent runners (upper-bounded by
 `ANIMUS_WORKFLOW_CONCURRENCY_MAX`, default 10); `max_tasks_per_tick`
-(default 2) caps new dispatches per pass. See
+(default 2) caps new dispatches per pass. Queue dispatch is further capped at
+min(`pool_size`, 5) concurrent queued workflows; 5 is a fixed kernel limit in
+0.7. See
 `docs/reference/configuration.md#scheduler-wake-model`.
 
 ### Notifications
@@ -315,8 +335,8 @@ The `pack inspect` alias was retired in v0.5.14 — use `pack info`.
 ```bash
 animus install                            # install the animus.toml-declared set (canonical for manifest projects)
 animus install --locked                   # CI/Docker: reproduce plugins.lock exactly
-animus add launchapp-dev/animus-subject-linear@v0.2.0   # add to manifest + install
-animus remove animus-subject-linear      # drop from manifest + uninstall
+animus add launchapp-dev/animus-subject-linear@v0.1.5   # add to manifest + install
+animus remove animus-subject-linear      # drop from manifest + uninstall the global binary (affects other projects)
 animus plugin install-defaults            # no-manifest fallback: flavor's required set, every preflight role
 animus plugin install-defaults --include-recommended
 animus plugin list
@@ -325,8 +345,17 @@ animus plugin lock verify
 animus flavor current                     # active flavor + drift
 ```
 
+`install-defaults` skips plugins that are already installed. When preflight
+reports a role with a `reason` (the installed queue lacks fenced leases, or the
+runner lacks execution fences), run the printed fix, e.g.
+`animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force`.
+CLI 0.6.x stays on queue v0.3.3.
+
 `animus web serve` and `animus web open` require installed transport/UI
-plugins (`animus plugin install-defaults --include-transports`).
+plugins (`animus plugin install-defaults --include-transports`). Defaults: HTTP
+8080, GraphQL 8081, web UI 8082. They answer only loopback `Host`/`Origin`
+headers (403 otherwise); to serve another name through a proxy, list it in
+`ANIMUS_TRANSPORT_ALLOWED_HOSTS`.
 
 ### Self-update / avm
 
@@ -359,12 +388,6 @@ Core variables:
 |----------|---------|
 | `ANIMUS_CONFIG_DIR` | Override global config root, default `~/.animus` |
 | `ANIMUS_DISABLE_CI_CACHE` / `ANIMUS_CI_CACHE_TTL_SECS` | Disable / tune the `animus status` CI-status cache |
-| `ANIMUS_MCP_SCHEMA_DRAFT` | Select Draft-07 MCP schemas |
-| `ANIMUS_MCP_ENDPOINT` | Override embedded MCP client endpoint |
-| `ANIMUS_USER_ID` / `ANIMUS_ASSIGNEE_USER_ID` | Override recorded user / assignee ids |
-| `ANIMUS_DEBUG` | Enable verbose debug logging |
-| `ANIMUS_LOG_JSON` | Emit JSON logs |
-| `ANIMUS_DEBUG_MCP_STDIO` | Log raw MCP stdio frames |
 | `ANIMUS_AUTO_UPDATE_MODE` / `ANIMUS_AUTO_UPDATE_DISABLE` | Override / short-circuit self-update behavior |
 | `ANIMUS_METRICS_DISABLE` | Hard kill switch for opt-in telemetry |
 
@@ -374,24 +397,24 @@ Plugin and template variables:
 |----------|---------|
 | `ANIMUS_PLUGIN_DIR` | Override global plugin install directory |
 | `ANIMUS_PLUGIN_PATH` | Extra directories scanned for plugin binaries |
-| `ANIMUS_PLUGIN_SIGNATURE_POLICY` | Signature policy override: `strict` / `warn` / `skip` (precedence: per-call flag > this env > global config `plugins.signature_policy` > `warn`). v0.7-rc/portal only — on 0.6.x local installs there is no env or global-config layer: precedence is `--signature-policy` flag > legacy `--skip-signature`/`--require-signature` > `warn` default |
-| `ANIMUS_SERVER=1` | Server mode: fail-closed org TOFU — `--yes`/`--force` never auto-trust an unknown org (use `--allow-org`). v0.7-rc/portal only — on 0.6.x local installs `--yes`/`--force` DO auto-trust unconditionally |
+| `ANIMUS_PLUGIN_SIGNATURE_POLICY` | Signature policy override: `strict` / `warn` / `skip` (precedence: per-call flag > this env > global config `plugins.signature_policy` > `warn`). v0.7+; CLI 0.6.x has neither the env nor the global-config layer |
+| `ANIMUS_SERVER=1` | Server mode: fail-closed org TOFU — `--yes`/`--force` never auto-trust an unknown org (use `--allow-org`). v0.7+; on CLI 0.6.x `--yes`/`--force` auto-trust unconditionally |
 | `ANIMUS_DISABLE_MANIFEST_CACHE` / `ANIMUS_CACHE_DIR` | Bypass / relocate the plugin manifest cache |
-| `ANIMUS_RESIDENT_HOST_CACHE_MAX` | Cap the resident plugin-host registry (v0.7-rc/portal only; legacy `ANIMUS_SUBJECT_HOST_CACHE_MAX` still read — on 0.6.x local installs `ANIMUS_SUBJECT_HOST_CACHE_MAX` is the only var) |
+| `ANIMUS_RESIDENT_HOST_CACHE_MAX` | Cap the resident plugin-host registry (v0.7+; the older `ANIMUS_SUBJECT_HOST_CACHE_MAX` is still read) |
 | `ANIMUS_FLAVORS_DIR` | Override the `flavors/<name>.toml` probe directory |
 | `ANIMUS_TEMPLATE_REGISTRY_URL` | Override project-template registry |
 
 Environment / journal variables (the `ANIMUS_ENVIRONMENT_*` and OAuth-cache
-rows are v0.7-rc/portal only — absent on 0.6.x local installs):
+rows need v0.7+):
 
 | Variable | Purpose |
 |----------|---------|
-| `ANIMUS_ENVIRONMENT_DELEGATE` | Gate: delegate worktree materialization to the resolved environment plugin (default off; v0.7-rc/portal only) |
-| `ANIMUS_ENVIRONMENT_EXEC` | In rc.52, unset consults compiled routing; empty/`0`/`false`/`no`/`off` forces local execution; another value selects an environment ID. No silent local fallback after remote resolution. |
-| `ANIMUS_ENVIRONMENT_BROKER_*` | Daemon-set on runners: private broker socket/bearer for exec proxying — not user-set (v0.7-rc/portal only) |
+| `ANIMUS_ENVIRONMENT_DELEGATE` | Gate: delegate worktree materialization to the resolved environment plugin (default off) |
+| `ANIMUS_ENVIRONMENT_EXEC` | `animus agent run` only, not workflow phases. Unset consults compiled routing; empty/`0`/`false`/`no`/`off` forces local execution; another value selects an environment ID (`local` / `worktree` mean the host). No silent local fallback after remote resolution. |
+| `ANIMUS_ENVIRONMENT_BROKER_*` | Daemon-set on runners: private broker socket/bearer for exec proxying — not user-set |
 | `ANIMUS_ENV_RAILWAY_IMAGE` | Railway node-image selection, separate from the parent kernel/runner version. Portal manifests may populate it; verify the effective value after activation using the [Portal node procedure](../../animus-portal-operations/references/remote-nodes.md). |
 | `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME` | Kill-switch: skip the boot reconcile that RESUMES in-flight runs from a durable workflow_journal after restart (v0.6.27+, mainline) |
-| `ANIMUS_MCP_OAUTH_CACHE_DIR` | Relocate the MCP OAuth token cache (containerized/durable-volume deployments). v0.7-rc/portal only — on 0.6.x local installs the path is hardwired to `~/.animus/<repo-scope>/mcp-oauth-cache/` |
+| `ANIMUS_MCP_OAUTH_CACHE_DIR` | Relocate the MCP OAuth token cache (containerized/durable-volume deployments); default `~/.animus/<repo-scope>/mcp-oauth-cache/` |
 
 Workflow-runner variables:
 
@@ -400,6 +423,7 @@ Workflow-runner variables:
 | `ANIMUS_WORKFLOW_RUNNER_BIN` | Override the workflow-runner binary path |
 | `ANIMUS_PHASE_RUN_ATTEMPTS` / `ANIMUS_PHASE_MAX_CONTINUATIONS` | Phase retry / continuation caps |
 | `ANIMUS_MCP_WORKFLOW_ID` | Pin `animus mcp serve` to a workflow (suspend-mode interactions) |
+| `ANIMUS_DEBUG_MCP_STDIO` | Log raw MCP stdio frames |
 
 Daemon runtime quotas (read once at daemon startup; `0`/empty falls back to default):
 
@@ -410,7 +434,8 @@ Daemon runtime quotas (read once at daemon startup; `0`/empty falls back to defa
 | `ANIMUS_PLUGIN_PROCESS_MAX` | 50 | Max concurrent plugin child processes |
 | `ANIMUS_WORKFLOW_CONCURRENCY_MAX` | 10 | Max parallel workflow runners; also upper-bounds `pool_size` |
 
-Provider passthrough examples:
+Provider passthrough examples (read by the workflow runner, so they affect
+workflow phases, not `animus agent run` / `animus chat`):
 
 | Variable | Purpose |
 |----------|---------|
@@ -480,11 +505,13 @@ through config parsing verbatim and is resolved at consume/spawn time (env
 first, then keychain); resolved values are kept out of compiled artifacts,
 generated overlays, and parse diagnostics.
 
-HTTP-transport `mcp_servers` entries can attach an `oauth:` block; the daemon
-resolves a bearer token and injects the `Authorization` header. Credentials
-are read from env vars named via `*_env` pointers (never inline in YAML), and
-tokens are cached at `~/.animus/<repo-scope>/mcp-oauth-cache/<server>.json`.
-Authenticate with `animus mcp auth <server>`; check `animus mcp auth-status`.
+HTTP-transport `mcp_servers` entries can attach an `oauth:` block; Animus
+replaces the entry with the local `animus-mcp-proxy` stdio bridge, which
+resolves the credential when it connects. Credentials are read from env vars
+named via `*_env` pointers (never inline in YAML). `authorization_code` tokens
+live in the OS keychain: log in with `animus mcp auth <server>` and check
+`animus mcp auth-status`. `client_credentials` and `refresh_token` tokens are
+cached at `~/.animus/<repo-scope>/mcp-oauth-cache/<server>.json`.
 
 ## Cost and budget governance
 
@@ -493,8 +520,8 @@ sweep once per heartbeat: a newly crossed cap triggers the declared
 `on_exceed` action (`pause` / `fail` / `warn`), a breach record, and one
 `workflow-budget-breach` notifier event. Inspect spend with
 `animus cost {summary,workflow,top,trends,conversation,decisions}`
-(`--by provider|model|task` grouping). With no daemon running, `animus cost`
-records breaches but never pauses anything.
+(`summary`, `workflow` and `top` take `--by provider|model|task`). With no daemon
+running, `animus cost` records breaches but never pauses anything.
 
 ## Precedence
 

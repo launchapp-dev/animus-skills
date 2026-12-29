@@ -3,7 +3,7 @@ name: animus-workflow-patterns
 description: Choose and assess safe Animus workflow patterns for coding delivery, deterministic quality gates, bounded rework, event automation, approvals, publication, and external effects. Use when deciding the workflow's shape or production readiness; use animus-workflow-authoring for exact YAML fields and Portal tooling.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Workflow Patterns
@@ -28,11 +28,13 @@ before relying on evals, environments, publication, or crash recovery.
    belong in agent phases. Human authority belongs in manual/application
    approval.
 5. Repository edits require `writes_files: true`. `mutates_state: true` alone
-   tells the agent not to edit repository files.
+   tells the agent not to edit repository files. An agent phase with a custom ID
+   and no `capabilities` block is write-capable and commits its changes, so give
+   read-only phases `writes_files: false`.
 6. Bound semantic loops on the rework target with
    `phases.<target>.retry.max_attempts`; `1` permits one re-entry. Do not depend on
-   rich-step `max_rework_attempts`, transition `guard`, or provider retry
-   declarations that the lifecycle does not consume.
+   rich-step `max_rework_attempts` or transition `guard`, which the lifecycle does
+   not consume, and never route `advance` backward: that jump is not counted.
 7. Dispatch idempotency, phase crash idempotency, and downstream-effect
    idempotency are three different contracts.
 8. Workflow success, task completion, publication, merge, deployment, and
@@ -54,13 +56,22 @@ lockfile-safe, not universal. Prefer focused tests before expensive broad
 checks. A reviewer reworks only actionable product defects; auth, capacity,
 missing tools, and broken environments go to an operator.
 
-For coding on the current portal, prefer explicit runner-owned publication
-with exact-head remote verification. On an older/default runner that does not
-enforce the publication contract, implement separate least-privilege publish
-and verify phases. Never force-push or merge through failing, pending, or
-stale-head checks unless an explicit human policy authorizes that exact action.
+For coding on the current portal, prefer explicit runner-owned publication with
+exact-head remote verification. The default local YAML config source silently
+drops `publication` and `environment`, so on a local project confirm them with
+`animus --json workflow config get`; if absent, implement separate
+least-privilege publish and verify phases. Never force-push or merge through
+failing, pending, or stale-head checks unless an explicit human policy
+authorizes that exact action.
+
+Coding subjects need `git_repo` and `git_ref`: the runner fails a run before its
+first phase without them when the workflow ref is `coding`/`coding-*` or any phase
+ID starts with `code-`.
 
 ## Decision loop
+
+This fragment assumes `billing-test` and `billing-exact-head-gate` are defined as
+command phases.
 
 ```yaml
 phases:
@@ -72,6 +83,12 @@ phases:
       requires_commit: true
     retry:
       max_attempts: 1
+
+  billing-review:
+    mode: agent
+    agent: reviewer
+    capabilities:
+      writes_files: false
 
 workflows:
   - id: billing-delivery

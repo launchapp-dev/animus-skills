@@ -3,7 +3,7 @@ name: animus-plugin-operations
 description: Install, inspect, update, lock, sign, scaffold, or troubleshoot an Animus STDIO plugin across provider, subject backend, trigger, transport, workflow runner, queue, and log-storage roles. Use for one plugin or plugin runtime health; use animus-flavor-operations for curated bundles and animus-supply-chain-security for trust or tamper policy.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Plugin Operations
@@ -14,8 +14,13 @@ triggers, environments, and optional log storage / journal / conversation
 storage. Daemon preflight requires: `at_least_one_provider`,
 `at_least_one_subject_backend`, `config_source` (required since v0.6.0 — the
 kernel no longer parses workflow YAML in the runtime load path),
-`workflow_runner`, and `queue`. The `environment` kind (v0.7-rc/portal
-only, e.g. `animus-environment-railway`) is optional at preflight.
+`workflow_runner`, and `queue`. The `environment` kind (v0.7+, e.g.
+`animus-environment-railway`) is optional at preflight.
+
+Preflight also starts the installed queue and runner, and fails (exit 2, with
+a `reason`) when the queue lacks fenced leases (needs animus-queue-default
+v0.4.0+) or the runner lacks execution fences (use v0.4.74). CLI 0.6.x stays
+on queue v0.3.3.
 
 Optional at preflight does not mean optional for a run that resolves to a
 remote environment: missing plugin/prepare/exec fails rather than silently
@@ -25,13 +30,11 @@ runtime when diagnosing compatibility. Use
 inventory, lifecycle ownership, and cleanup; updating a parent plugin alone
 does not establish the runtime shipped inside a node image.
 
-**Multi-kind plugins (v0.7-rc/portal only):** a manifest can declare
+**Multi-kind plugins (v0.7+):** a manifest can declare
 `plugin_kinds` (secondary kinds) + `kind_capabilities`, and every role
 resolver routes by `serves_kind` — one consolidated plugin can serve many
 roles (e.g. `animus-postgres` serves subject_backend + config_source +
-queue + workflow_journal + conversation_store from one process). The
-0.6.x in-tree plugin protocol does not implement multi-kind — on local
-installs each plugin serves exactly its primary kind.
+queue + workflow_journal + conversation_store from one process).
 
 Plugin commands use typed exit codes: invalid input = 2, not found = 3,
 unavailable (missing plugin / network) = 5.
@@ -42,7 +45,7 @@ Project with a committed `animus.toml` (v0.6.9+):
 
 ```bash
 animus daemon preflight
-animus install            # installs the manifest-declared set from plugins.lock
+animus install            # installs the set declared in animus.toml
 animus daemon preflight
 ```
 
@@ -60,6 +63,15 @@ transport-http, workflow-runner-default, queue-default — covering every
 preflight role in one command (no second `--include-subjects` pass needed).
 When preflight finds multiple roles missing, it prints the one composed fix.
 
+`install-defaults` and `--auto-install` skip plugins that are already
+installed, and `animus install` skips those that match their `animus.toml` pin,
+so none of them repairs one that is too old. Run the fix preflight prints:
+
+```bash
+animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force
+animus plugin install launchapp-dev/animus-workflow-runner-default@v0.4.74 --force
+```
+
 `animus daemon start` and `animus daemon run` run preflight by default.
 Use `--auto-install` to install recommended missing defaults. Use
 `--skip-preflight` only for local development or intentionally degraded runs.
@@ -74,38 +86,49 @@ mutating op (never hand-edit them; drift heals on the next op).
 
 ```bash
 animus install                     # resolve manifest → lock, install plugins + packs
-animus install --locked            # npm-ci: reproduce the committed lock exactly; fails on manifest↔lock drift
-animus install --allow-org my-org  # non-TTY/server escape hatch for org TOFU (v0.7-rc only; 0.6.x `animus install` has just --locked/--force and only installs from the trusted launchapp-dev org)
-animus add launchapp-dev/animus-subject-linear@v0.2.0    # manifest + install
+animus install --locked            # npm-ci: reproduce the committed plugin lock exactly; fails on manifest↔lock drift
+animus install --allow-org my-org  # non-TTY/server escape hatch for org TOFU
+animus add launchapp-dev/animus-subject-linear@v0.1.5    # manifest + install
 animus add my-org/my-pack@v1.0.0 --pack
 animus remove animus-subject-linear
 ```
+
+- Plain `animus install` / `animus add` install to the global
+  `~/.animus/plugins/`. `animus install --locked` installs to
+  `<project>/.animus/plugins/`, which daemon discovery skips; in CI/Docker,
+  start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
+- A plugin in the lock but not in `animus.toml` fails `--locked` as drift.
+  `plugin install` and `install-defaults` run inside a project add such
+  entries, so declare project plugins with `animus add`.
+- `animus add` has no `--allow-org`. Non-interactively, edit `animus.toml`
+  and run `animus install --allow-org <OWNER>`.
+- `animus install` / `animus add` do not prompt for unknown orgs on an
+  interactive terminal: they auto-trust them. Review `animus.toml` first in a
+  repo you did not write (see animus-supply-chain-security).
 
 ## Discovery
 
 Default discovery order (first source to yield a name wins):
 
-1. Project-local tier: `<project>/.animus/plugins/` dir scan, then the
-   project registry `<project>/.animus/plugins.yaml` (a lock-derived
-   projection)
+1. Project-local tier (operator commands only, see below):
+   `<project>/.animus/plugins/` dir scan, then the project registry
+   `<project>/.animus/plugins.yaml` (a lock-derived projection)
 2. Global registry `~/.animus/plugins.yaml` (lock-derived); legacy
    `~/.config/animus/plugins.yaml` only when the new registry is absent
-3. Optional DB-registry tier (v0.7-rc/portal only, opt-in — not on 0.6.x
-   local installs): resolve the plugin set from a Postgres
-   `plugin_registry` (animus-postgres BaaS deployments)
-4. Global install dir: `$ANIMUS_PLUGIN_DIR` if set, otherwise `~/.animus/plugins/`
-5. `$ANIMUS_PLUGIN_PATH` (colon-separated directories)
-6. System `$PATH` (opt-in only)
+3. Global install dir: `$ANIMUS_PLUGIN_DIR` if set, otherwise `~/.animus/plugins/`
+4. `$ANIMUS_PLUGIN_PATH` (colon-separated directories)
+5. System `$PATH` (opt-in only)
 
-The project-local tier wins name collisions, so a project install shadows a
-same-named global install (registry-recorded or bare binary).
-
-**Discovery hardening (v0.7-rc/portal only):** project-local
-`plugins.yaml` `binary:` entries and project-local dir scans are gated by
-trust and location — server-safe discovery never executes repo-shipped
-binaries, even under an `all` scope. Trusted installed candidates are
-always probed post-filter, so renamed plugins keep working. 0.6.x local
-installs do not carry this gating.
+**Daemon plugin discovery skips the project-local tier.** One fallback remains:
+if no workflow runner is discovered (for example with `--skip-preflight`),
+dispatch runs one found in `<project>/.animus/plugins/`, so don't skip
+preflight in a repo you did not write. Only `animus plugin list`, `info`, `ping`, `call`, `rename`, and the
+MCP plugin tools read the tier, and there it wins name collisions with global
+installs. `daemon preflight`, `plugin status`,
+`plugin doctor`, and `animus doctor` ignore it too, so a plugin can appear in
+`plugin list` while preflight reports its role missing. To run project
+binaries, start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`,
+or install the plugin globally.
 
 `$PATH` scanning is opt-in:
 
@@ -150,7 +173,7 @@ Useful flags:
 - `--include-recommended` adds the manifest's `recommended` set.
 - `--plugin-dir <PATH>` overrides the install directory.
 - `--force` reinstalls existing plugins.
-- `--yes` accepts the trust-on-first-use prompt for `launchapp-dev`.
+- `--yes` skips confirmation prompts. The default plugins' orgs (`launchapp-dev`, `animus-ecosystem`) are built-in trusted and never prompt.
 - `--json` emits per-plugin results and a failure summary; exits non-zero on any failure.
 
 A successful `install-defaults --flavor <name>` persists the selection to
@@ -167,41 +190,37 @@ install set.
 
 ```bash
 animus plugin install launchapp-dev/animus-provider-claude
-animus plugin install launchapp-dev/animus-provider-claude@v0.2.2
-animus plugin install launchapp-dev/animus-provider-claude --tag v0.2.2
+animus plugin install launchapp-dev/animus-provider-claude@v0.2.8
+animus plugin install launchapp-dev/animus-provider-claude --tag v0.2.8
 animus plugin install --path ./target/release/animus-provider-custom --name custom
 animus plugin install --url https://example.com/plugin --sha256 <hex>
 ```
 
 Use `--force` to replace an installed plugin. `--url` requires `--sha256`.
 
-Signature policy — v0.7-rc/portal resolution is context-aware, precedence:
-per-call `--signature-policy` flag > `ANIMUS_PLUGIN_SIGNATURE_POLICY` env
-(`strict`/`warn`/`skip`) > `plugins.signature_policy` global config > `warn`
-default. (On 0.6.x local installs there is no env or global-config layer:
-precedence is the `--signature-policy` flag > legacy
-`--skip-signature`/`--require-signature` > `warn` default.) The flag's mode
-words are `strict`/`warn`/`disabled`:
+Signature policy precedence (v0.7+): per-call `--signature-policy` flag >
+`ANIMUS_PLUGIN_SIGNATURE_POLICY` env (`strict`/`warn`/`skip`) > `plugins.signature_policy` global config > `warn`
+default. CLI 0.6.x has no env or global-config layer. The flag's mode words
+are `strict`/`warn`/`disabled`:
 
 - `--signature-policy strict` fails closed on missing, invalid, or untrusted signatures (cosign preflight fails fast).
 - `--signature-policy warn` (default) logs signature failures and installs anyway.
 - `--signature-policy disabled` skips verification.
 - `--require-signature`, `--allow-unsigned`, and `--skip-signature` are legacy aliases.
 - `--allow-org <OWNER>` or `--yes` records trusted orgs for future installs.
-  **Fail-closed TOFU (v0.7-rc/portal only):** on a non-TTY or with
-  `ANIMUS_SERVER=1`, `--yes`/`--force` will NOT auto-trust an unknown org —
-  `--allow-org` is the explicit escape hatch, and the release-source gate
-  runs BEFORE download. On 0.6.x local installs `--yes`/`--force` auto-trust
-  unconditionally (with a warning), and the org gate runs after
-  download + manifest probe.
+  **Fail-closed TOFU (v0.7+):** on a non-TTY or with `ANIMUS_SERVER=1`,
+  `--yes`/`--force` will NOT auto-trust an unknown org — `--allow-org` is the
+  explicit escape hatch, and the release-source gate runs BEFORE download. On
+  an interactive terminal, `--yes`/`--force` do auto-trust it.
 - `--trusted-signers <PATH>` points at a `trusted-signers.yaml` allowlist.
 
 Reserved provider names (`claude`, `codex`, `gemini`, `opencode`, `oai`,
 `oai-agent`, `oai-runner`) are an anti-squat guard, not native backends: a
-canonical `animus-provider-<reserved>` published by the built-in trusted
-publisher `launchapp-dev` installs with **no flag** (v0.6.10+). Only
-untrusted orgs — and `--path` / `--url` installs (owner unknown) — need
-`--allow-shadow-builtin`.
+canonical `animus-provider-<reserved>` published by a built-in trusted
+publisher (`launchapp-dev`, `animus-ecosystem`) installs with **no flag**.
+Other orgs — and `--path` / `--url` installs (owner unknown) — need
+`--allow-shadow-builtin`. The guard covers `animus plugin install` only;
+`animus install` / `animus add` bypass it.
 
 ## Project-Scoped Installs
 
@@ -213,16 +232,16 @@ the project-local triple instead of the global one:
 - Registry (derived from the lock): `<project>/.animus/plugins.yaml`
 
 Same sha256 / cosign / TOFU / fail-closed-lockfile pipeline as global
-installs. `--project` conflicts with `--plugin-dir`. Project installs shadow
-same-named global installs during discovery and flow into `plugin list`
-(SCOPE column), `plugin status`, `plugin outdated` (per-row `scope`),
-`plugin update --project`, and `plugin lock verify`.
+installs. `--project` conflicts with `--plugin-dir`. Project installs flow
+into `plugin list` (SCOPE column), `plugin outdated` (per-row `scope`),
+`plugin update --project`, and `plugin lock verify`. Daemon discovery skips
+them unless `ANIMUS_PLUGIN_PATH` points at `<project>/.animus/plugins`.
 
 Version control: `animus init` and project installs write a
 `.animus/.gitignore` covering `plugins/` so binaries stay out of VCS; commit
 `animus.toml` and the project lockfile (`.animus/plugins.lock`) — the lock
-pins the repo's plugin set with per-target integrity (schema 2.0), so a lock
-generated on macOS drives verified linux `--locked` installs.
+pins the repo's plugin set with per-target archive hashes (schema 2.0), so a
+lock generated on macOS drives checksum-verified linux `--locked` installs.
 
 ## Org Trust (audited TOFU)
 
@@ -235,7 +254,7 @@ animus plugin trust list           # current + revoked orgs (--json)
 animus plugin revoke-trust <ORG>   # tombstones revoked_at; re-installs re-prompt
 ```
 
-The built-in `launchapp-dev` anchor cannot be revoked. Successful
+The built-in `launchapp-dev` and `animus-ecosystem` anchors cannot be revoked. Successful
 release-source installs surface an `org_trust` block (`org`, `trusted_at`,
 `decided_by`) in the install JSON envelope.
 
@@ -250,15 +269,15 @@ animus plugin call --name animus-subject-linear --method 'linear/list' --params 
 ```
 
 Use `plugin call` for plugin-specific methods that are not wrapped by the core
-CLI or MCP subject surfaces. `info`/`ping`/`call` fail before handshake when
-the plugin's manifest-declared `env_required` vars are unset.
+CLI or MCP subject surfaces. Unset manifest-declared `env_required` vars only
+log a warning; the plugin still starts and may then fail itself.
 
 ## Diagnostics, Cache, and Scope
 
 - `animus plugin doctor` — per-role view of installed plugins (installed_kind + native_kind) with duplicate/collision detection across all five preflight roles (`at_least_one_provider`, `at_least_one_subject_backend`, `workflow_runner`, `queue`, `config_source`).
 - `animus plugin status [NAME]` — per-plugin runtime status (pid, state, last RPC, restart count, supervisor `disabled_by_supervisor` / `cooldown_until`); also reports aggregate provider health (absorbed from the removed `animus runner health`): a `providers` array plus a rolled-up `provider_plugins_healthy` boolean. Only provider runtimes report live fields; other kinds show `discovered`.
 - `animus plugin prune [--yes]` — remove stale `plugins.yaml` registry entries whose binary was deleted (the prune remedy named in the `plugin list` stale-entry warning); without `--yes` it previews.
-- `animus plugin rename <NAME> --to <KIND>` — change an installed plugin's `installed_kind` in the lockfile; the binary and manifest `native_kind` are untouched.
+- `animus plugin rename <NAME> --to <KIND>` — change an installed subject backend's `installed_kind` in the lockfile (other plugins error); the binary and manifest `native_kind` are untouched.
 - `animus plugin cache clear|list` — inspect or wipe the manifest cache under `~/.animus/cache/manifests/`; clear after a manual binary swap. `ANIMUS_DISABLE_MANIFEST_CACHE=1` (also accepts `true`/`yes`) is the kill switch.
 - `animus plugin scope show|set|reset` — per-project plugin scoping via `.animus/plugin-scope.yaml` (`mode: all`, `flavor-only`, or `allowlist`) so discovery and preflight only iterate the project's relevant plugins. The same file carries the persisted `active_flavor:`.
 - Orphaned CLI process detection moved to `animus doctor` (`--fix` prunes dead tracker entries; live PIDs get a manual kill suggestion).
@@ -270,7 +289,7 @@ animus plugin search linear --kind subject_backend
 animus plugin browse --kind provider
 animus plugin browse --available
 animus plugin update --all --check
-animus plugin update --name animus-provider-codex --tag v0.2.3
+animus plugin update --name animus-provider-codex-mcp --tag v0.1.0
 animus plugin update --all --restart-daemon
 animus plugin outdated
 animus plugin outdated --exit-code --offline
@@ -283,10 +302,14 @@ animus plugin outdated --exit-code --offline
 `--project` operates on the project-local registry + install root.
 
 `animus plugin outdated` reports drift per installed plugin: installed tag vs
-the recommended pin in `default-install.json` vs the latest registry tag.
-Row `status` is `current`, `outdated`, `ahead`, `unknown`, or `local`; rows
-carry `scope` (`global`/`project`). Always exits 0 unless `--exit-code` is
+the CLI's curated pin (default-set plugins only) vs the latest registry tag.
+Row `status` is `current`, `outdated`, `unknown`, or `local`; rows carry
+`scope` (`global`/`project`). Always exits 0 unless `--exit-code` is
 passed (CI gate). `--offline` serves the cached registry index.
+
+`plugin update --all` skips plugins outside the default set, including the
+HTTP/GraphQL transports. Reinstall those at an explicit tag, e.g.
+`animus plugin install animus-ecosystem/animus-transport-http@v0.2.4 --force`.
 
 Registry fetch resilience: transient failures (connection errors, 5xx, 429 —
 the 429 message names the rate limit and points at `--offline`) retry with
@@ -308,18 +331,20 @@ animus plugin lock verify --lockfile .animus/plugins.lock --plugin-dir .animus/p
 `plugin lock verify` sweeps BOTH lockfile roots by default: global
 `~/.animus/plugins.lock` (against the global install dir) and project
 `<project>/.animus/plugins.lock` (against the project dir, with a global-dir
-fallback for legacy entries). Each result carries `scope`
-(`global`/`project`/`explicit`); `--lockfile <PATH>` restricts to one file.
-Any mismatch or missing binary exits non-zero.
+fallback for legacy entries). `--lockfile <PATH>` restricts to one file.
+Any row `status` other than `ok` (`mismatch`, `missing_binary`,
+`missing_target`, `extra`) exits 1.
 
 Lock schema 2.0 (v0.6.7): each entry records per-target-triple integrity —
 `targets: {triple → {archive_sha256, signature_bundle_sha256,
-installed_binary_sha256}}` — captured from the release's `SHA256SUMS.txt`
-for EVERY published platform at install time. Schema-1.0 locks migrate with
-empty targets; re-install to upgrade them. `lock verify` and `--locked`
-installs verify the current platform's entry. When no triple-specific
+installed_binary_sha256}}`. `archive_sha256` is recorded for every platform in
+the release's `SHA256SUMS.txt`; the other two only for the platform that ran
+the install. Schema-1.0 locks migrate with empty targets; re-install to
+upgrade them. `--locked` checks the archive hash on any platform. `lock verify`
+needs the installed-binary hash, so on a platform other than the one that
+generated the lock it exits 1 with `missing_target`. When no triple-specific
 release asset exists, install falls back to a `<name>-noarch.tar.gz` asset
-(v0.7-rc only — 0.6.x local installs have no noarch fallback).
+(v0.7+).
 
 ## Scaffolding
 
@@ -351,8 +376,9 @@ CLI-first surfaces in the current reference.
 ## Troubleshooting
 
 - Daemon preflight fails: `animus install` in a manifest project, else `animus plugin install-defaults` (covers every required role), then rerun preflight. The error message includes the exact per-role install commands.
-- Plugin installed but not discovered: check the project tier (`.animus/plugins/`, `.animus/plugins.yaml`), `~/.animus/plugins.yaml`, the global install dir, `ANIMUS_PLUGIN_DIR`, and `ANIMUS_PLUGIN_PATH`; add `--include-system-path` only when needed. Also check `.animus/plugin-scope.yaml` — a `flavor-only` or `allowlist` scope can filter the plugin out of discovery.
-- Project install not taking effect: confirm it shadows the global one in `animus plugin list` (`shadowed` note) and that the scope file admits it.
+- Preflight says the queue "does not advertise generation_fenced_leases_v1" or the runner "does not advertise execution_fence_v1": the plugin is installed but too old. Run the printed `animus plugin install … --force` fix. If `animus.toml` pins the old queue tag, use `animus add launchapp-dev/animus-queue-default@v0.4.0 --force`.
+- Plugin installed but not discovered: check `~/.animus/plugins.yaml`, the global install dir, `ANIMUS_PLUGIN_DIR`, and `ANIMUS_PLUGIN_PATH`; add `--include-system-path` only when needed. Also check `.animus/plugin-scope.yaml` — a `flavor-only` or `allowlist` scope can filter the plugin out of discovery.
+- Project install not taking effect in the daemon: expected. Start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`, or install the plugin globally.
 - Bad provider plugin: uninstall it or move its binary out of discovery. `ANIMUS_PROVIDER_DISABLE_PLUGIN` was removed and has no effect.
 - Subject calls all fail: check `ANIMUS_DAEMON_DISABLE_SUBJECT_PLUGINS` and whether a subject backend claims the requested kind.
 - Log tail is wrong: check `ANIMUS_DAEMON_DISABLE_LOG_STORAGE_PLUGIN`; when set, Animus forces the in-tree `events.jsonl` fallback.

@@ -15,7 +15,7 @@ name: animus-example
 description: Explain what the skill does. Use when the request has a specific trigger; name the neighboring skill for the nearest exclusion.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 ```
 

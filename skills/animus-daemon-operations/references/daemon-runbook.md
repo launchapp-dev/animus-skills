@@ -20,9 +20,12 @@ animus plugin install-defaults --flavor default --yes   # no-manifest fallback
 animus daemon preflight
 ```
 
-In a project with a committed `animus.toml`, `animus install` (CI:
-`--locked`) is the canonical fix — it installs exactly the declared plugin
-set from `.animus/plugins.lock`. Without a manifest,
+In a project with a committed `animus.toml`, `animus install` is the canonical
+fix: it installs the declared plugin set globally, in `~/.animus/plugins/`.
+`animus install --locked` with a project lock installs into
+`<project>/.animus/plugins/` instead, which daemon plugin discovery skips;
+start the daemon with `ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"` to use those
+binaries. Without a manifest,
 `animus plugin install-defaults` (no flags) installs the flavor's full
 required set — provider, both subject backends, config_source, transport,
 workflow runner, and queue — so a single pass covers every preflight role.
@@ -35,8 +38,19 @@ Preflight behavior:
   (`animus plugin install-defaults --flavor default --yes`).
 - Non-fatal WARNING when the installed `workflow_runner` plugin is below the
   skill payload floor (v0.4.2) — such a runner silently ignores phase skills.
-  Fix with `animus plugin update`.
-- Exit codes: `0` all roles satisfied, `2` at least one role missing (fix
+  Fix with `animus plugin update --name animus-workflow-runner-default --yes`.
+- Preflight also starts the installed queue and workflow runner, and fails when
+  the queue lacks fenced leases or the runner lacks execution fences (the
+  `missing` entry carries a `reason`). `install-defaults` and
+  `--auto-install` skip plugins that are already installed, so run the printed
+  fix. CLI 0.6.x must stay on queue v0.3.3.
+
+  ```bash
+  animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force
+  animus plugin install launchapp-dev/animus-workflow-runner-default@v0.4.74 --force
+  ```
+
+- Exit codes: `0` all roles satisfied, `2` a role is missing or unsuitable (fix
   command in the error message), `1` transient discovery failure.
 
 Useful startup flags:
@@ -56,8 +70,9 @@ animus daemon start --pool-size 5
 `animus daemon start` **always** detaches: it spawns the daemon as a
 background process, prints the daemon pid and the background log path
 (`~/.animus/<repo-scope>/daemon/daemon.log`), and returns. Starting while a
-daemon is already running is idempotent — it reports the running pid instead
-of failing. The legacy `--autonomous` flag was removed — `daemon start` now
+daemon is already running reports the running pid instead of failing, but it
+ignores the flags you passed and **clears `daemon pause`**, so dispatch
+resumes. Use `daemon restart` to apply flags. The legacy `--autonomous` flag was removed — `daemon start` now
 errors on it as an unknown argument.
 
 The daemon is **queue-only**: it executes explicitly-enqueued entries
@@ -73,7 +88,7 @@ Scheduler/start options:
 - `--reconcile-stale true|false` — recover stale in-progress tasks/runs on startup (default true). This is also the interrupted-run recovery path. Runner liveness checks are reboot-safe: per-process start-times distinguish a live runner from a reused PID after reboot (v0.6.32).
 - `--stale-threshold-hours N` — flag stale in-progress work.
 - `--max-tasks-per-tick N` — max new workflows to dispatch per scheduler pass.
-- `--phase-timeout-secs N` — override phase timeout.
+- `--phase-timeout-secs N` — kill a workflow runner process that runs longer than N seconds. It covers the whole run, not one phase; without it there is no limit. Pass it on every `start`/`restart`/`run`: in rc.55 the value saved by `daemon config` is never applied.
 - `--auto-install` / `--skip-preflight` — preflight controls (above).
 
 The old `--auto-merge` / `--auto-pr` / `--auto-commit-before-merge` /
@@ -90,8 +105,11 @@ animus daemon restart --shutdown-timeout-secs 120 --pool-size 5
 ```
 
 Gracefully stops the running daemon, then starts it again detached. If the
-daemon is not running, it just starts. Accepts every `daemon start` flag —
-flags come from the restart invocation, not the previous run.
+daemon is not running, it just starts. Accepts every `daemon start` flag.
+`--pool-size`, `--interval-secs`, `--max-tasks-per-tick` and
+`--stale-threshold-hours` are saved and reused when omitted. Pass
+`--phase-timeout-secs`, `--startup-cleanup`, `--reconcile-stale`,
+`--auto-install` and `--skip-preflight` again each time.
 `--shutdown-timeout-secs` (max seconds to wait for in-flight agents before
 force-stopping the old daemon) defaults to **60**.
 
@@ -126,11 +144,17 @@ See `docs/reference/configuration.md#scheduler-wake-model`.
 
 ## Pool Size Guidance
 
-- `pool_size=2`: minimal, may starve schedules.
-- `pool_size=5`: good default for a few schedules plus active task workflows.
-- `pool_size=8`: heavy workload; needs enough provider API quota.
+Queued work runs at most `min(pool_size, 5)` workflows at once. The 5 is a
+fixed kernel limit in 0.7, so a larger `pool_size` does not drain the queue
+faster. Schedule and trigger runs start outside the queue but use the same
+pool, up to `ANIMUS_WORKFLOW_CONCURRENCY_MAX` (default 10) in total.
 
-If the queue has more pending work than open pool slots, entries remain pending
+- `pool_size=2`: minimal; one long run leaves a single slot for everything else.
+- `pool_size=5`: full queue concurrency when no schedule or trigger run is active.
+- `pool_size=8`: still five queued workflows, with three more slots for schedule
+  and trigger runs. Needs enough provider API quota.
+
+If the queue has more pending work than open slots, entries remain pending
 until capacity frees.
 
 ## Monitoring
@@ -157,9 +181,11 @@ animus daemon status
 animus daemon status --json
 ```
 
-`daemon status` shows daemon runtime status (running/stopped, pool, queue
-depth). The `--json` output includes `runtime_paused` / `paused_at` while the
-daemon is reachable, so a paused runtime is distinguishable from a stuck one.
+`daemon status` prints only the status word. While the daemon is reachable,
+`--json` adds pid, uptime, version, `runtime_paused` / `paused_at`,
+`dispatch_paused` and `daily_cap_exceeded`; offline, `data` is a plain string.
+For pool and queue numbers use `animus status`, `animus daemon config` and
+`animus queue stats`.
 
 ### Health
 
@@ -167,10 +193,11 @@ daemon is reachable, so a paused runtime is distinguishable from a stuck one.
 animus daemon health
 ```
 
-Human output leads with a one-line verdict: `healthy: true`,
+Human output prints `status: <word>`, then a verdict: `healthy: true`,
 `healthy: true (paused)` (a paused runtime is deliberate, not a failure), or
 `healthy: false` (daemon down/crashed, critical subsystem failing, or any
-plugin unhealthy — including supervisor-disabled plugins). Also reports:
+plugin unhealthy — including supervisor-disabled plugins). With the daemon down
+it prints only `status: stopped`. Also reports:
 
 - `runtime_paused` (+ `paused_at`) — distinguish paused from stuck.
 - One row per plugin from the live status registry, with supervisor state:
@@ -274,10 +301,10 @@ animus daemon stream --cat phase --tail 1000 --no-follow \
 | `animus daemon observe` | Front-door: routes to the right surface; merged recent window |
 | `animus daemon stream` | Full-fidelity live view across daemon, workflows, and runs |
 | `animus daemon events` | Coarse audit trail (one-shot; `--follow` to stream) |
-| `animus daemon logs` | Snapshot daemon log lines |
+| `animus daemon logs` | Snapshot of structured log entries (`logs/events.jsonl`), not raw daemon stdout |
 | `animus logs tail` | Active log-storage backend |
 | `animus events tail` | Workflow lifecycle events (phase/workflow started/completed/failed) |
-| `animus output monitor --run-id <id>` | Raw output from one agent process |
+| `animus output monitor --run-id <id>` | Snapshot of one run's persisted output |
 | `animus output read --run-id <id>` | One-shot dump of a finished run |
 
 ## Stopping
@@ -296,12 +323,20 @@ animus daemon config --max-daily-usd 50 --silent-threshold-mins 20
 ```
 
 Hot-reloaded settings: `--pool-size`, `--interval-secs`,
-`--max-tasks-per-tick`, `--stale-threshold-hours`, `--phase-timeout-secs`,
+`--max-tasks-per-tick`, `--stale-threshold-hours`,
 plus notification config (`--notification-config-json` /
 `--notification-config-file` / `--clear-notification-config`). Two fleet
 knobs: `--max-daily-usd` (rolling-24h fleet cost cap; pass `0` to clear) and
 `--silent-threshold-mins` (default 20). There is no `--auto-run-ready`; the
 old `--auto-merge` / `--auto-pr` knobs were removed.
+
+Lowering `--pool-size` applies on the next tick. After raising it, run
+`animus daemon restart`: the running daemon keeps the smaller queue limit it
+started with.
+
+The fleet cap can also be set in workflow YAML as
+`daemon.budget.max_cost_usd_per_day`. The `daemon config` value wins, and `0`
+means "no cap" even when the YAML sets one.
 
 The daemon's persistent config lives at
 `~/.animus/<repo-scope>/daemon/pm-config.json` and is hot-reloaded once per
@@ -319,36 +354,33 @@ MCP names:
 | `animus.daemon.health` | Detailed health metrics (carries the `healthy` verdict) |
 | `animus.daemon.observe` | Merged events+logs window or single-source route (non-streaming) |
 | `animus.daemon.events` | Recent daemon events |
-| `animus.daemon.logs` | Read daemon log |
-| `animus.daemon.agents` | List active agent processes |
+| `animus.daemon.logs` | Read structured daemon log entries |
+| `animus.daemon.agents` | Placeholder: returns an empty list while the daemon runs. Use `animus status` or `animus.workflow.list` |
 | `animus.daemon.config` | Read daemon config |
 | `animus.daemon.config-set` | Update daemon config |
 | `animus.daemon.pause` | Pause dispatch |
 | `animus.daemon.resume` | Resume dispatch |
-| `animus.budget.get` | Fleet budget posture: daily cap, rolling-24h spend, headroom, exceeded/dispatch-paused flags (v0.7-rc/portal only) |
-| `animus.budget.set` | Set/clear the fleet daily cap (`max_daily_usd`, `clear`) (v0.7-rc/portal only) |
-
-`animus.budget.get` / `animus.budget.set` exist only on the v0.7-rc/portal
-surface — on 0.6.x local installs manage the fleet daily cap with
-`animus daemon config --max-daily-usd`.
+| `animus.budget.get` | Fleet budget posture: daily cap, rolling-24h spend, headroom, exceeded/dispatch-paused flags (v0.7+) |
+| `animus.budget.set` | Set/clear the fleet daily cap (`max_daily_usd`, `clear`) (v0.7+) |
 
 `daemon stream`, `clear-logs`, `preflight`, and `restart` are CLI surfaces,
 not MCP daemon tools on the local serve surface (the portal additionally
 exposes `daemon_metrics`).
 
-**Budget breach behavior (v0.7-rc/portal only, v0.7.0-rc.6+):** a latched
-fleet daily-cap breach flips daemon health **Healthy → Degraded** and
-surfaces `dispatch_paused` / `daily_cap_exceeded` in `daemon status` /
-`daemon health` (CLI and MCP), plus a PAUSED banner in status output — on
-rc/portal deployments check these before diagnosing a mysteriously idle
-daemon. 0.6.x local installs latch and suppress dispatch the same way but
-do not surface the top-level flags or the Degraded flip; inspect budget
-posture via `animus daemon health`'s `budget_enforcement` section
-(`daily_cap.dispatch_paused` / `daily_cap.exceeded`) instead.
+**Budget breach behavior (v0.7+):** a latched fleet daily-cap breach flips
+daemon health **Healthy → Degraded** and surfaces `dispatch_paused` /
+`daily_cap_exceeded` in `daemon status --json` and `daemon health` (CLI and
+MCP). Human `animus daemon health` also prints a `dispatch: PAUSED` line;
+human `daemon status` and `animus status` do not. `healthy` stays `true` while
+Degraded, so check `dispatch_paused` before diagnosing an idle daemon.
 
 **Restart recovery (v0.6.27+):** with a durable `workflow_journal` backend
 installed, boot reconciliation can resume eligible in-flight runs after a
-restart/redeploy (kill-switch `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME=1`).
+restart/redeploy (kill-switch `ANIMUS_DAEMON_DISABLE_JOURNAL_RESUME=1`). With
+the in-tree SQLite journal, only a run whose current phase recorded a provider
+session or kept its environment is recovered; the others are cancelled. A
+recovered run can be left `paused`: continue it with
+`animus workflow resume --id <WF-ID>`.
 For rc.52 remote execution, inspect durable handles before assuming a missing
 local PID means the run died. Broker startup can adopt an exact Ready lease
 claimed by a Running checkpoint. Unclaimed complete handles are torn down;
@@ -371,7 +403,8 @@ Operator escape hatches; all require a daemon restart to take effect:
 - `ANIMUS_DAEMON_DISABLE_LOG_STORAGE_PLUGIN=1` — force the in-tree log backend.
 - `ANIMUS_DAEMON_DISABLE_BUDGET_ENFORCEMENT=1` — skip the budget-cap
   enforcement housekeeping leg (no auto-pause/fail of breaching workflows);
-  `daemon health` and `animus status` still report the leg as disabled.
+  `daemon health` and `animus status` still report the leg as disabled. It
+  also turns off the fleet daily cap's dispatch pause.
 
 ## Architecture
 
@@ -395,6 +428,10 @@ If the web UI is needed:
 animus plugin install-defaults --include-transports
 ```
 
+`install-defaults` skips transports that are already installed. Old ones serve a
+dashboard whose API calls fail; see the Web UI section of `animus-observability`
+for the pinned versions.
+
 ### Claude Code environment variables
 
 When starting the daemon from inside Claude Code, embedded-session environment
@@ -408,6 +445,7 @@ env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ACCESS_TOKEN animus daemon start
 ### Daemon crashes
 
 ```bash
+tail -n 100 ~/.animus/<repo-scope>/daemon/daemon.log   # raw stdout/stderr: panics, startup errors
 animus daemon logs --limit 100
 animus logs tail --level error --since 1h
 animus daemon stream --level error --pretty
@@ -433,9 +471,9 @@ animus doctor --fix          # cleans stale daemon pid/lock files
 
 The `animus runner` group was removed. Provider health lives in
 `animus plugin status` (per-plugin pid, state, restart count,
-`disabled_by_supervisor`, `cooldown_until`, plus aggregate
-`provider_plugins_healthy`), and orphaned-CLI-process detection moved into
-`animus doctor`:
+`disabled_by_supervisor`, `cooldown_until`). Its `provider_plugins_healthy`
+flag only means that at least one provider binary is installed.
+Orphaned-CLI-process detection moved into `animus doctor`:
 
 ```bash
 animus plugin status

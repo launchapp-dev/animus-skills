@@ -19,14 +19,18 @@ the rest of the bundle; runner/plugin and Portal source baselines are recorded
 in their references. Match your installed CLI (`animus --version`) and relevant
 companions to the guidance:
 
-The v3.3.0 remote-node/Portal audit updates the affected skills to
-**rc.52, runner 0.4.74, and Railway 0.4.33**. Other skills retain the rc.50
-baseline. Local edits do not update a hosted Portal's pinned skill registry;
-verify its installed names and source revision after a skill-seed release.
-See the [evaluation and validation record](docs/remote-node-skill-audit.md).
+v3.3.1 checks 28 of the 31 skills against **CLI v0.7.0-rc.55** (runner 0.4.74,
+queue 0.4.0, Railway 0.4.33). The hosted Portal was not re-audited:
+`animus-portal-operations` stays at rc.52, and `document-author` and
+`transcript-cleanup` stay at rc.50. On a 0.6.x CLI, use the v3.1.0 release.
+
+Local edits do not update a hosted Portal's pinned skill registry; verify its
+installed names and source revision after a skill-seed release. See the v3.3.0
+[remote-node evaluation record](docs/remote-node-skill-audit.md).
 
 | animus-skills release | Targets animus-cli | Get it |
 |---|---|---|
+| [`v3.3.1`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.3.1) | **v0.7.0-rc.55** for 28 skills (runner 0.4.74, queue 0.4.0, Railway 0.4.33); hosted Portal skill stays at rc.52. Full audit against the CLI; corrected examples, flags and security guidance. | `git clone --branch v3.3.1 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.3.0`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.3.0) | **v0.7.0-rc.52** for 14 remote-node/Portal skills (runner 0.4.74, Railway 0.4.33); **v0.7.0-rc.50** for the rest. Node lifecycle and environment management references. | `git clone --branch v3.3.0 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.2.0`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.2.0) | **v0.7.0-rc.50** plus current animus-launchapp behavior. Portable Agent Skills metadata, Codex `agents/openai.yaml` sidecars, `document-author` skill. | `git clone --branch v3.2.0 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |
 | [`v3.1.0`](https://github.com/launchapp-dev/animus-skills/releases/tag/v3.1.0) | **v0.7.0-rc.27** (portal deploy line). Dual-line aware: rc/portal-only surfaces carry explicit "v0.7-rc/portal only" fences with the v0.6.x equivalent for local installs (current local line: v0.6.33). | `git clone --branch v3.1.0 --single-branch --depth 1 https://github.com/launchapp-dev/animus-skills.git` |

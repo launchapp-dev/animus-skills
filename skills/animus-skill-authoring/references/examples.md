@@ -31,8 +31,8 @@ executing agent profile's `skills:` (phase entries first). Resolution happens
 daemon-side at dispatch; definitions are staged per run and the directory is
 passed as `ANIMUS_PHASE_SKILLS_DIR` (and as `skills_sync_dir` to a remote
 environment). A name that does not resolve warns — at
-compile time in `animus workflow config validate` and at dispatch in the
-daemon log — but never fails the run. Verify with:
+compile time in `animus workflow config validate` (`data.warnings`) and at
+dispatch in the daemon log — but never fails the run. Verify with:
 
 ```bash
 animus output phase-outputs --workflow-id <id>   # Skills: requested / applied / missing

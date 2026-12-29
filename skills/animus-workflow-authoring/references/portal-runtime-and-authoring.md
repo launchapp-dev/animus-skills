@@ -102,7 +102,7 @@ is a source pattern for read/compare/preserve/apply behavior, not a public
 operator tool. Build a separately scoped reconciler for the requested change;
 do not modify or reuse its protected PR-review assets.
 
-CLI rc.52 provides side-effect-free candidate validation before apply:
+The CLI provides side-effect-free candidate validation before apply:
 
 ```bash
 animus workflow config validate --file - --project-root "$PORTAL_PROJECT_ROOT" --json < candidate.json
@@ -110,11 +110,13 @@ animus workflow config validate --file - --project-root "$PORTAL_PROJECT_ROOT" -
 
 Use the verified Portal runtime/project, not an unrelated laptop checkout.
 Require the JSON envelope to succeed and `data.valid` to be true; an invalid
-candidate can exit 0. This check does not prove provider/node readiness or
-lossless round-tripping. The dotted MCP validator in rc.52 validates current
-config and does not accept the CLI's candidate-file parameter. After an
-authorized apply, reload, re-read complete source/effective state and verify
-the intended path; provisioning a canary is a separate execution action.
+candidate exits 0. The candidate must be in the canonical shape
+(`phase_definitions`, `agent_profiles`); publication contracts and
+`tools_allowlist` are not checked. This check does not prove provider/node
+readiness or lossless round-tripping. The dotted CLI MCP validator validates
+current config and does not accept the CLI's candidate-file parameter. After an
+authorized apply, reload, re-read complete source/effective state and verify the
+intended path; provisioning a canary is a separate execution action.
 
 ## Break-glass SQL repairs
 

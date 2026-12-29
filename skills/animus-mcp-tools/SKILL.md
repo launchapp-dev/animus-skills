@@ -3,7 +3,7 @@ name: animus-mcp-tools
 description: Select and call the correct Animus MCP tool across local dotted names and hosted Portal flat names, including exact parameters, pagination, batch behavior, and structured remediation. Use when an operation needs a precise MCP tool contract; use the domain operations skill for higher-level procedure or policy.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # MCP Tools
@@ -32,12 +32,12 @@ for the portal-only families.
 ## Current surface rules
 
 - Prefer the MCP tool that performs the mutation directly instead of shelling out to `animus`.
-- Treat destructive tools as explicit actions and pass the required confirmation fields when calling them.
+- Treat destructive tools as explicit actions and pass the required confirmation fields when calling them. `animus.workflow.pause` and `cancel` need `confirm` set to the same string as `id`, although the schema marks it optional.
 - Dotted management tools commonly accept `project_root`; Portal wrappers
   usually bind their own project. Use the connected schema, not a universal
   parameter assumption.
-- Actor-bound workflow MCP intentionally exposes fewer tools than a trusted
-  management server; agents must not assume run/control/config/global access.
+- Actor-bound workflow MCP (`--actor-json`) intentionally exposes fewer tools
+  than the default server; `--management` adds only `animus.interactions.*`. Agents must not assume run/control/config/global access.
 - Tasks and requirements use `animus.subject.*`; the old `animus.task.*` and `animus.requirements.*` families were removed.
 - For task operations, pass `kind: "task"`. For requirement operations, pass `kind: "requirement"`.
 - Unsure which tool fits? Call `animus.tools.search` with intent keywords (ranked matches with compact parameter summaries) or `animus.tools.list` for the full grouped catalog.
@@ -59,11 +59,11 @@ for the portal-only families.
 - Use `animus.output.*` for run output, JSONL, artifacts, and phase outputs.
 - Use `animus.logs.*` for daemon/log-storage-backed log tailing.
 - Use `animus.daemon.*` for scheduler runtime state; `animus.daemon.observe` is the merged events+logs front-door.
-- Use `animus.cost.decisions` to list recorded budget-cap breaches; `animus.budget.get` / `animus.budget.set` read and set the fleet daily spend cap (`budget.*` is v0.7-rc/portal only — not on 0.6.x local installs).
-- Use `animus.environment.*` (`list`, `get`, `teardown`, `reap`) only when
-  exposed by a trusted management MCP context. These are not public Portal
-  flat names and are excluded from actor-bound workflow tools. In rc.52,
-  default reap consults journal ownership and can remove healthy unowned
+- Use `animus.cost.decisions` to list recorded budget-cap breaches; `animus.budget.get` / `animus.budget.set` read and set the fleet daily spend cap (v0.7+).
+- `animus.environment.*` (`list`, `get`, `teardown`, `reap`) is on the default
+  `animus mcp serve`, so treat `teardown` and `reap` as live destructive tools.
+  These are not public Portal flat names and are excluded from actor-bound
+  workflow tools. Default reap consults journal ownership and can remove healthy unowned
   nodes after the plugin's grace period; `all` omits that live-run set.
   Read [environment management contracts](references/environment-management.md)
   before cleanup.

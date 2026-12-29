@@ -3,7 +3,7 @@ name: animus-troubleshooting
 description: Diagnose and repair Animus failures across daemon startup, providers, plugins, workflows, queues, subjects, schedules, permissions, worktrees, environments, and publication. Use when a concrete symptom or failed operation needs root-cause analysis; use the narrower operations skill for routine, healthy-system commands.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Troubleshooting

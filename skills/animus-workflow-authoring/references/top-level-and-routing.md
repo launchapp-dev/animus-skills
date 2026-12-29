@@ -13,11 +13,11 @@ local source, but the portal uses Postgres. Some non-strict listing paths can
 fall back to an empty/default config on source errors; strict compile,
 preflight, or runner loading is the proof that matters.
 
-The common authored surface includes `agents`, executable `phases`,
-`workflows`, `default_workflow_ref`, pack references, tool/integration policy,
-MCP bindings, schedules, triggers, and related runtime sections. Every phase
-referenced by a workflow must have an executable definition under `phases`;
-a catalog entry alone is insufficient.
+The common authored surface includes `agents`, executable `phases`, `workflows`,
+`default_workflow_ref`, `tools_allowlist` (required, non-empty), integration
+policy, MCP bindings, schedules, triggers, and related runtime sections. Every
+phase referenced by a workflow must have an executable definition under
+`phases`; a catalog entry alone is insufficient.
 
 ## Workflow composition
 
@@ -44,16 +44,24 @@ phase-output filenames are ID-keyed.
 ## Conditional omission and decisions
 
 `skip_if` is a list of small expressions evaluated before dispatch. It
-supports `==` and `!=` against recognized scalar attributes such as
-`subject_kind`, `subject_id`, `task_type`, `priority`, and requirement status.
-Validate every expression; `task.type` is not the runtime field name.
+supports only `==` and `!=`. `subject_kind` (for example
+`"subject_kind == 'animus.task'"`) and `subject_id` always work. Any other name
+must be in the `attributes` object returned by the subject backend. The default
+task and requirement backends return none, so `task_type`, `priority`, and
+`status` guards never match there. A missing attribute makes both operators
+false and the phase runs. For other conditions, use a command phase that emits a
+decision.
 
 Do not emit a `skip` verdict to mean “continue without this phase.” Emitted
 `skip` closes the workflow: `already_done` in its reason completes it;
 otherwise it cancels. Use `skip_if` for a phase-local omission.
 
-`on_verdict.<key>.target` is enforced and keys can be custom strings. The
-transition `guard` field currently is not evaluated. Agent-selected target
+`on_verdict.<key>.target` routes `advance`, `rework`, and custom keys. `fail`
+always ends the run and `skip` always closes it, whatever `on_verdict` says. A
+custom verdict with no matching key fails the run. Never point `advance` at an
+earlier phase: that jump is not counted, so the loop has no bound. Use `rework` or
+a custom key, which count against the target's `retry.max_attempts` (default 3).
+The transition `guard` field currently is not evaluated. Agent-selected target
 overrides require `allow_agent_target` and, preferably, `allowed_targets`.
 Use `phases.<target>.retry.max_attempts` for the real semantic loop bound; the
 counter belongs to the phase being re-entered. `max_attempts: 1` allows one
@@ -72,6 +80,14 @@ Portal Team Studio currently writes workflow `budget: null` and empty
 descriptions on full publication, so a later Studio save can erase values
 authored through lower-level config tools.
 
+## Local YAML limit
+
+The default local config source, `animus-config-yaml` v0.1.0, silently drops
+`environment`, `workspace`, `workspaces`, `environment_routing`, `publication`,
+`runtime.retry_on`, and `runtime.no_retry_on`. `config compile` and
+`config validate` still pass. Before relying on one of these, confirm it appears
+in `animus --json workflow config get`; if it does not, it has no effect.
+
 ## Worktrees, environments, and workspaces
 
 These are separate concepts:
@@ -79,10 +95,11 @@ These are separate concepts:
 - Subject integration may create/reuse a managed task worktree regardless of
   the workflow's `worktree` declaration.
 - `cwd_mode: task_root` directs a command to that task checkout.
-- Workflow/phase `environment` selects an execution environment when the
-  active runner and environment plugin implement it.
-- `workspace` selects a named repository/workspace definition for those
-  environment-backed runs.
+- Workflow `environment` selects one execution environment for the whole run,
+  when the config source carries it and the environment plugin is installed.
+  Phase `environment` is accepted but not used for workflow execution.
+- `workspace`/`workspaces` are parsed but have no effect in rc.55 with runner
+  0.4.74.
 
 These declarations do not guarantee automatic checkout. The audited runner
 prepares bare nodes on these workflow paths; provide checkout command phases
@@ -90,11 +107,12 @@ for the required repositories and working directories. The subject's
 `custom.git_repo` also supplies repository token scoping and template input.
 
 Pure environment routing precedence is phase override, first matching routing
-rule, workflow setting, default, then local execution. The daemon's initial
-broker selection has no phase or harness context and binds one environment ID
-per workflow run. A phase override cannot automatically change the substrate
-of an already acquired broker node. Verify the actual execution path before
-designing phases that appear to use different environments.
+rule, workflow setting, default, then local execution. The daemon and runner
+resolve one environment per workflow run with no phase or harness context, so
+phase overrides and harness rules do not apply: the order for a run is first
+matching kind rule, workflow `environment`, routing default, then local. Rule
+kinds match exactly; built-ins are `animus.task` and `animus.requirement`. Do not
+design phases that expect different environments in one run.
 
 `ANIMUS_ENVIRONMENT_EXEC` unset consults compiled routing; empty, `0`, `false`,
 `no`, or `off` forces local execution; another value selects an environment
@@ -105,9 +123,9 @@ failed prepare/exec fails the run rather than silently executing locally. An
 unresolved selector can still fall back to the sole installed environment
 plugin, so distinct names alone do not prove distinct substrates.
 
-Inspect active runner/environment versions and the exact node image. The
-older runner in the CLI default-install manifest lacks behavior implemented
-by the audited portal runner. A successful config validation does not prove
+Inspect active runner/environment versions and the exact node image. Runner 0.4.5,
+left over from installs made before CLI rc.53, does not route environments. A
+successful config validation does not prove
 that workspace references resolve or that a remote node has the necessary
 runtime. See [remote ownership and recovery](runtime-and-lifecycle.md#remote-execution-ownership-and-recovery)
 for the three execution paths.
@@ -178,10 +196,10 @@ after review that requires current clean HEAD/tree to equal those values. Put
 no write-capable phase between that gate and runner publication, and canary the
 runner/fence behavior.
 
-Publication enforcement is runner-version dependent. Audited portal runner
-0.4.74 supports the contract; the older runner in the CLI rc.52 default manifest
-does not. On an older deployment, use explicit agent/command publish and verify
-phases, each with least privilege and a durable effect receipt.
+Publication enforcement needs runner 0.4.74 (the default since CLI rc.53) and a
+config source that carries `publication` (see the [local YAML
+limit](#local-yaml-limit)). Otherwise, use explicit agent/command publish and
+verify phases, each with least privilege and a durable effect receipt.
 
 Do not equate workflow success, publication success, PR merge, deployment,
 and subject completion. Model and verify whichever terminal fact the business

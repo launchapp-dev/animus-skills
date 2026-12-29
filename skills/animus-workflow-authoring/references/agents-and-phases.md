@@ -6,12 +6,12 @@ Agent profiles select a provider tool/model and optional policy, skills, and
 MCP servers. Resolve values from the deployment's provider/capacity registry;
 model names and authentication change independently of workflow YAML.
 
-Common authored fields include `tool`, `provider`, `model`, fallback targets,
-reasoning effort, `permission_mode`, skills, MCP servers, runtime limits, and
-tool policy. Portal-managed agents currently round-trip the legacy
-`tool`/`provider`/`capacityAccount`/`model` fields more reliably than the
-newer structured `runtimePolicy`; see the portal operations skill before
-editing them.
+Common authored fields include `tool`, `model`, `fallback_models`,
+`fallback_tools`, `reasoning_effort`, `permission_mode`, skills, MCP servers,
+runtime limits, and tool policy. Portal-managed agents currently round-trip the
+legacy `tool`/`provider`/`capacityAccount`/`model` fields more reliably than the
+newer structured `runtimePolicy`; see the portal operations skill before editing
+them.
 
 Provider fallback, invocation attempts, and session continuations are
 different from workflow rework:
@@ -21,9 +21,10 @@ different from workflow rework:
 - continuation: continue the same agent session when supported
 - semantic rework: run a workflow phase again because its verdict requested it
 
-`runtime.retry_on` and `runtime.no_retry_on` currently parse but do not drive
-the runner's hard-coded transient-error classification. Do not use them as a
-load-bearing reliability policy.
+Runner 0.4.74 honors `runtime.retry_on` and `runtime.no_retry_on` within the
+attempt limit: `no_retry_on` wins, then `retry_on`, then the default transient
+classifier. The default local config source drops both keys; see the
+[local YAML limit](top-level-and-routing.md#local-yaml-limit).
 
 ## Phase modes
 
@@ -42,7 +43,7 @@ phases:
     capabilities:
       writes_files: true
       requires_commit: true
-    output_contract:
+    decision_contract:
       allow_missing_decision: false
 ```
 
@@ -54,6 +55,8 @@ compound commands do not work unless the explicitly allowlisted program is a
 shell or a durable script invoked by its interpreter.
 
 ```yaml
+tools_allowlist: [npm]
+
 phases:
   orders-test:
     mode: command
@@ -66,8 +69,11 @@ phases:
 
 Always set `cwd_mode` for repo-sensitive commands. Use `task_root` for the
 managed task checkout, `project_root` only for intentional main-repo work, or
-`path` with a confined `cwd_path`. The executable basename must be in the
-daemon's command tool allowlist.
+`path` with a confined `cwd_path` (relative to the project root, no `..`). The
+default is `project_root`, not the task checkout. The `program` string must be in
+the top-level `tools_allowlist`. For scripts prefer `program: bash` with
+`args: [scripts/x.sh]`; a path such as `./scripts/x.sh` needs both the path and
+its basename listed.
 
 A nonzero command exit is normally converted to a semantic failure/rework
 outcome rather than a runner crash. For routing, set `parse_json_output: true`
@@ -78,9 +84,12 @@ and print exactly one decision object:
 ```
 
 Supported fields include `verdict`, `reason`, `confidence`, `risk`,
-`target_phase`, and `outputs`. Without JSON parsing, stdout is evidence/log
-text and cannot drive `on_verdict`. A deterministic failure should usually
-fail cleanly; route it to a remediation phase only when the route is
+`target_phase`, and `outputs`. Without JSON parsing, stdout is evidence/log text
+and cannot drive `on_verdict`, but the exit code still routes:
+`on_success_verdict` defaults to `advance` and `on_failure_verdict` to `rework`,
+which repeats the same command unless `on_verdict.rework` names a target. Set
+`on_failure_verdict: fail` to stop on failure. A deterministic failure should
+usually fail cleanly; route it to a remediation phase only when the route is
 intentional, safe, and bounded.
 
 ### Manual
@@ -99,9 +108,18 @@ launch a continuation when the external approval event arrives.
 | `requires_commit: true` | A commit is part of successful completion; pair with `writes_files`. |
 | `enforce_product_changes: true` | Require meaningful product changes rather than only metadata/report output. |
 
-Name-based defaults exist for a small set of legacy phase IDs such as exact
-`implementation`. They are compatibility sugar, not policy. Custom phase IDs
-must declare their capabilities explicitly.
+An explicit `capabilities` block is used verbatim. Without one, the runner
+matches the exact phase ID:
+
+- Write-capable: `implementation` (also requires a commit), `wireframe`, `design`.
+- Not write-capable: `research`, `requirements`, `review`, `code-review`,
+  `architecture`, `design-review`, `testing`, `test`, `qa`, `ux-research`,
+  `mockup-review`, `ui-design`, `ux-design`.
+- Any other agent phase, such as `orders-review`: `writes_files`, `mutates_state`,
+  and `requires_commit` are all true, and the runner commits whatever changed.
+
+These names are compatibility sugar, not policy. Declare capabilities on every
+custom phase ID, with `writes_files: false` for read-only agent phases.
 
 When the active runner/provider combination transports it, `permission_mode`
 changes provider approval posture; the current portal path supports it, while
@@ -112,12 +130,13 @@ human approval where required.
 
 ## Skills and MCP context
 
-Effective phase skills are the phase list followed by the agent list, with
-deduplication. The daemon resolves them at dispatch and stages definitions in
-a per-run directory exposed as `ANIMUS_PHASE_SKILLS_DIR`. The former
-`ANIMUS_PHASE_SKILLS_JSON` payload was removed because large environment
-values can prevent process spawn. Missing skills are recorded/warned and may
-not fail autonomous dispatch; validate prerequisites before publication.
+A non-empty phase `skills` list replaces the agent's list; it is not merged, so
+repeat any agent skill the phase still needs. The daemon resolves them at
+dispatch and stages definitions in a per-run directory exposed as
+`ANIMUS_PHASE_SKILLS_DIR`. The former `ANIMUS_PHASE_SKILLS_JSON` payload was
+removed because large environment values can prevent process spawn. The daemon
+only warns about a missing skill, but the runner then fails the phase; validate
+skill names before publication.
 
 Treat skill content as guidance, not authority. MCP tool availability is
 controlled separately. Assign an agent only the servers it needs and enforce
@@ -127,10 +146,11 @@ smaller surface than a management MCP server.
 ## Decisions, outputs, and routing
 
 Prefer `advance`, `rework`, and `fail`. Custom verdict strings can route via
-`on_verdict`; agent-selected `target_phase` is honored only when explicitly
-enabled and allowlisted.
+`on_verdict`, and one with no matching key fails the run; agent-selected
+`target_phase` is honored only when explicitly enabled and allowlisted.
 
-Require machine-critical decisions with `allow_missing_decision: false` and
+Require machine-critical decisions with
+`decision_contract.allow_missing_decision: false` (the default is `true`) and
 validate their output shape. Current lifecycle code does not fully enforce all
 declared `min_confidence`, `max_risk`, or named-evidence requirements; add a
 deterministic later gate when these are safety-critical.
@@ -160,6 +180,8 @@ phases:
   orders-review:
     mode: agent
     agent: reviewer
+    capabilities:
+      writes_files: false
 
 workflows:
   - id: orders-delivery
@@ -184,8 +206,9 @@ compared with `pass_threshold`. `on_fail: rework` repeats up to `max_reworks`,
 then blocks; `on_fail: block` blocks immediately. An inoperable check fails
 closed.
 
-This is runner-version dependent. Runner 0.4.5, pinned by the rc.52 CLI
-default-install manifest, does not execute evals; audited portal runner 0.4.74
-does. Additionally, current eval rework counters are in-memory and reset across a
-runner restart/resume. Keep an independently bounded lifecycle retry and do
-not use eval counts as durable business-state authority.
+Runner 0.4.74, the default since CLI rc.53, executes evals; an install that
+still has runner 0.4.5 does not. In rc.55 `config validate` still warns that
+evals are not executed; ignore that warning on runner 0.4.74. Current eval
+rework counters are in-memory and reset across a runner restart/resume. Keep an
+independently bounded lifecycle retry and do not use eval counts as durable
+business-state authority.

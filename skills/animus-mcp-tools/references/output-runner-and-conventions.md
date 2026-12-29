@@ -48,8 +48,8 @@ entries; live PIDs get a manual-kill suggestion).
 | `animus.skill.list` | `project_root`, `source` (`installed` \| `user` \| `project` \| `agent_host` \| host id like `claude-code`) |
 | `animus.skill.get` | `project_root`, `name` |
 | `animus.skill.search` | `project_root`, `query`, `source`, `limit` (default 50) |
-| `animus.skill.create` | `name`, `scope` (`project` default \| `user`), `description`, `prompt`, `tags`, `tool_policy`, `model`, `mcp_servers`, `category`, `activation`, `capabilities`, `overwrite`, `project_root` |
-| `animus.skill.update` | `name`, `scope` (optional unless the name exists at both scopes), plus any `animus.skill.create` field to patch, `project_root` |
+| `animus.skill.create` | `name`, `description`, `prompt` (all three required), `scope` (`project` default \| `user`), `tags`, `tool_policy`, `model`, `mcp_servers`, `category`, `activation`, `capabilities`, `overwrite`, `project_root` |
+| `animus.skill.update` | `name`, `scope` (optional unless the name exists at both scopes), plus fields to patch: `description`, `prompt`, `tags`, `tool_policy`, `model`, `mcp_servers`, `category`, `capabilities`, `project_root` |
 
 The local serve surface has no install/uninstall tools — installing skills
 from GitHub is `animus skill install OWNER/REPO[@ref]` on the CLI (v0.6.8+),
@@ -88,7 +88,7 @@ only get the memory server when their agent profile enables memory capability.
 | `animus.plugin.info` | `name`, `project_root`, `include_system_path` |
 | `animus.plugin.ping` | `name`, `project_root`, `include_system_path` |
 | `animus.plugin.call` | `name`, `method`, `params`, `project_root` |
-| `animus.plugin.install` | `source`, `path`, `url`, `tag`, `name`, `sha256`, `force`, `skip_manifest_check`, `plugin_dir`, `require_signature`, `skip_signature`, `trusted_signers`, `force_rewrite_lockfile`, `project_root` |
+| `animus.plugin.install` | `source`, `path`, `url`, `tag`, `name`, `sha256`, `force`, `skip_manifest_check`, `plugin_dir`, `require_signature`, `skip_signature`, `trusted_signers`, `allow_org[]` (needed for an owner that is not already trusted), `force_rewrite_lockfile`, `project_root` |
 | `animus.plugin.uninstall` | `name`, `plugin_dir`, `project_root` |
 | `animus.plugin.search` | `query`, `kind`, `tag[]`, `org`, `stability`, `registry_url`, `no_cache` |
 | `animus.plugin.browse` | `kind`, `installed`, `available`, `registry_url`, `no_cache` |
@@ -117,7 +117,8 @@ schemas. Results reflect the serving instance — the management-gated
 
 ## List tool pagination
 
-All list tools support common pagination:
+`animus.workflow.list`, `animus.workflow.decisions`, and
+`animus.workflow.checkpoints.list` support:
 
 | Parameter | Default | Max | Description |
 |-----------|---------|-----|-------------|
@@ -125,7 +126,9 @@ All list tools support common pagination:
 | `offset` | 0 | -- | Items to skip |
 | `max_tokens` | 3000 | 12000 | Token budget for response compaction (min 256) |
 
-List responses use the `animus.mcp.list.result.v1` envelope.
+These three return the `animus.mcp.list.result.v1` envelope.
+`animus.subject.list` pages with `limit` (default 50) and `cursor`; other list
+tools take at most `limit`.
 
 ## Batch behavior
 

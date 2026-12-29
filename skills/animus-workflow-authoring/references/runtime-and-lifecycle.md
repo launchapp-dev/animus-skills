@@ -1,9 +1,8 @@
 # Runtime Architecture and Workflow Lifecycle
 
-The remote lifecycle below was checked against CLI rc.52, runner 0.4.74, and
-Railway environment 0.4.33 on 2026-09-23. Always inspect the deployed
-runner/plugin versions and the node image: the CLI
-repository's default install manifest can pin older behavior.
+The remote lifecycle below was checked against CLI rc.55, runner 0.4.74, and
+Railway environment 0.4.33. Always inspect the deployed runner/plugin versions
+and the node image: upgrading the CLI does not update installed plugins.
 
 ## Architecture: kernel contracts, plugin-owned behavior
 
@@ -22,11 +21,18 @@ operational roles:
 
 A daemon-capable install currently needs a provider, a subject backend, a
 workflow runner, a queue, and a config source. Check preflight; do not infer
-role availability from installed binaries alone.
+role availability from installed binaries alone. Preflight also fails (exit 2,
+with a `reason`) when the queue lacks fenced leases (needs
+`animus-queue-default` v0.4.0+) or the runner lacks execution fences (use
+v0.4.74). `install-defaults` and `--auto-install` skip installed plugins, so
+run the printed `animus plugin install … --force` fix.
 
 Project files under `.animus/` declare configuration, manifests, and locks.
-Mutable local runtime state is scoped outside the repo under
-`~/.animus/<repo-scope>/`. On the portal, Postgres and `/data` replace much of
+Most mutable local runtime state is scoped outside the repo under
+`~/.animus/<repo-scope>/`. The default queue and task backends instead write
+`.animus/queue.json`, `.animus/queue.lock`, `.animus/queue-history.jsonl`, and
+`.animus/subjects/tasks.db` in the project; keep the queue files out of version
+control. On the portal, Postgres and `/data` replace much of
 that local storage. Treat all managed state as API/CLI-owned.
 
 ## End-to-end lifecycle
@@ -47,10 +53,9 @@ external fact / operator request
 
 The daemon is queue-driven. A Ready subject is not automatically discovered
 and run. Autonomous ingress should enqueue explicitly; schedules enqueue at
-their due time. The portal's current coding scheduler uses a bounded five-slot,
-generation-fenced path so stale or colliding repository generations do not
-enter execution. That capacity is deployment policy, not a universal kernel
-default.
+their due time. Queue dispatch is capped at min(`pool_size`, 5) concurrent queued
+workflows; 5 is a fixed kernel limit in 0.7. Leases are generation-fenced so
+stale or colliding repository generations do not enter execution.
 
 One authoritative workflow ID is reserved through dispatch. The execution
 fence binds the queue lease, workflow and subject generations, and any
@@ -99,8 +104,8 @@ owner-aware reap previews. The
 covers its narrower operating surfaces.
 
 Source anchors: [runner path selection](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_execute.rs#L486),
-[broker acquisition](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L422),
-[startup adoption](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L753),
+[broker acquisition](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L422),
+[startup adoption](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-daemon-runtime/src/dispatch/environment_broker.rs#L753),
 [session teardown policy](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_session.rs#L722).
 
 ## Launch idempotency
@@ -123,7 +128,7 @@ Queue and direct-launch idempotency protect dispatch, not downstream effects.
 
 - `skip_if` is evaluated before dispatch and can bypass consecutive phases.
   Its expression language is deliberately small (`==` and `!=` over supported
-  scalar subject fields).
+  scalar subject fields); the default backends expose only kind and ID.
 - `advance` continues. `rework` follows the configured target and consumes the
   phase-definition retry budget. `fail` terminates.
 - An emitted `skip` is terminal: a reason containing `already_done` completes
@@ -143,19 +148,21 @@ Queue and direct-launch idempotency protect dispatch, not downstream effects.
 
 `animus --version` identifies the kernel, not all execution behavior.
 
-| Capability | rc.52 schema/kernel | Runner 0.4.5 pinned in the CLI rc.52 default-install manifest | Audited portal runner 0.4.74 |
+| Capability | rc.55 schema/kernel | Runner 0.4.5 (installs made before CLI rc.53) | Runner 0.4.74 (default since CLI rc.53, and the audited Portal) |
 |---|---|---|---|
 | agent/command/manual phases and lifecycle routing | yes | yes | yes |
 | command JSON `phase_decision` | yes | yes | yes |
-| phase `evals` execution | parsed/validated | not executed by the older pinned runner | enforced for command and `llm_judge` checks |
+| phase `evals` execution | parsed; `validate` still warns it is not executed | not executed | enforced for command and `llm_judge` checks |
 | workflow `permission_mode` transport | modeled | verify provider/runner path | honored by the current portal path; not an authorization boundary |
-| environment/workspace routing | modeled | not consumed by the older pinned runner | used with a compatible environment plugin |
-| explicit publication contract | validated | not enforced by the older pinned runner | runner- or phase-owned receipt enforcement |
+| workflow environment routing | modeled | not consumed | used with a compatible environment plugin |
+| `workspace`/`workspaces` | modeled | not consumed | not consumed |
+| explicit publication contract | validated | not enforced | runner- or phase-owned receipt enforcement |
 
-The separately developed default runner gained these features after the old
-CLI manifest pin. A local operator may install a newer runner, so inspect the
-active plugin version and run a canary instead of identifying capability from
-the kernel version.
+Environment and publication also need a config source that carries those fields;
+the default local one does not (see the
+[local YAML limit](top-level-and-routing.md#local-yaml-limit)). Inspect the active
+plugin versions and run a canary instead of identifying capability from the
+kernel version.
 
 ## State and observability
 

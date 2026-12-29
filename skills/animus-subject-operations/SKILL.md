@@ -3,7 +3,7 @@ name: animus-subject-operations
 description: Configure and reason about Animus subject kinds, qualified IDs, status normalization, default kinds, and subject_backend plugins such as Postgres, Linear, SQLite, Markdown, or MCP projections. Use when the backend or kind model is the issue; use animus-task-management for ordinary task CRUD and lifecycle changes.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Subject Operations
@@ -53,7 +53,9 @@ backend is installed.
 ## Kind and IDs
 
 `--kind` selects the backend route. When omitted, Animus falls back to
-`.animus/config.json` `default_subject_kind`, which defaults to `task`.
+`.animus/config.json` `default_subject_kind`, which defaults to `task`. For
+get, update, status, and delete, the prefix of a qualified id picks the kind
+before that default.
 
 Subject ids may be simple local ids or backend-qualified wire ids:
 
@@ -100,15 +102,12 @@ animus subject status --kind task --id TASK-001 --status done
 ```
 
 The generic update surface supports normalized `status`, `priority`,
-replacement `labels`, and `--body` (v0.6.0+ — the current 0.6.x write path
-for long-form content). Two more flags are v0.7-rc/portal only (on 0.6.x
-local installs they error): `--title` (rename, v0.7.0-rc.5+) and `--data`
-(v0.7.0-rc.10+) on `create`/`update`/`batch-create`/`batch-update` — a JSON
-object merged into the subject's `custom` bag, which workflow runners can
-read (e.g. `{{git_repo}}` resolution by workflow-runner v0.4.34+):
+replacement `labels`, `--body`, `--title` (rename, v0.7.0-rc.5+), and `--data`
+(v0.7.0-rc.10+, on `create` and `update`) — a JSON object merged into the
+subject's `custom` bag, which workflow runners can read (e.g. `{{git_repo}}`
+resolution by workflow-runner v0.4.34+):
 
 ```bash
-# v0.7-rc/portal only
 animus subject update --kind task --id TASK-001 --title "New title" \
   --data '{"git_repo": "acme/api", "story_points": 3}'
 ```
@@ -133,8 +132,9 @@ animus subject batch-update --kind task --file patches.json --on-error continue
 
 `--file` takes a JSON items array — bare array or `{"items": [...]}`
 wrapper. Create items are `{"title", "status"?, "priority"?, "labels"?,
-"body"?}`; update items are `{"id", "status"?, "priority"?, "labels"?}`
-with at least one patch field. `--on-error stop` (default) skips remaining
+"body"?, "data"?}`; update items are `{"id", "status"?, "priority"?,
+"labels"?, "data"?}` with at least one patch field (no title or body). The
+batch commands have no `--data` flag; put `data` in each item. `--on-error stop` (default) skips remaining
 items after the first failure; `continue` runs every item. Output is an
 `animus.cli.v1`-wrapped `animus.cli.batch.result.v1` envelope with per-item
 results; a batch where any item failed exits non-zero with the full payload
@@ -185,17 +185,14 @@ manual runs or debugging, not as the default execution path:
 animus workflow run animus.task/standard --subject-id task:TASK-001
 ```
 
-> **Version note.** On 0.6.x local installs (mainline, v0.6.33) both the
-> legacy `--task-id` / `--requirement-id` flags and `--subject-id` (added
-> v0.6.29) work on queue and workflow commands. The legacy flags are removed
-> on the v0.7-rc line (the portal already enforces `subjectId`), so prefer
-> `--subject-id` — the universal dispatch selector for subjects of **any**
-> kind. A qualified `<kind>:<native>` id (e.g. `--subject-id song:SONG-001`)
-> trusts the prefix and resolves via that kind's backend; a bare id is
-> resolved by the subject router probing backends. (v0.7-rc/portal only:)
-> task and requirement become ordinary kinds there — a requirement dispatched
-> without an explicit `--workflow-ref` uses the project **default** workflow
-> (no longer `animus.requirement/plan`) — always name the workflow.
+> **Dispatch selector.** `--subject-id` selects a subject of **any** kind on
+> queue and workflow commands; v0.7 removed the older `--task-id` /
+> `--requirement-id` flags there. A qualified `<kind>:<native>` id (e.g.
+> `--subject-id song:SONG-001`) trusts the prefix and resolves via that kind's
+> backend; a bare id is resolved by the subject router probing backends. Task
+> and requirement are ordinary kinds: a requirement dispatched without an
+> explicit `--workflow-ref` uses the project **default** workflow (0.6.x used
+> `animus.requirement/plan`), so always name the workflow.
 
 Dispatch is event-driven: `subject create/update/status` and
 `queue enqueue/release` (CLI and MCP) send a fire-and-forget `daemon/nudge`,
@@ -234,7 +231,7 @@ Delete is CLI-only: there is no `animus.subject.delete` MCP tool.
 ## Backend Troubleshooting
 
 - `Unavailable` (exit code 5) for every subject call: no plugin claims that kind, or subject plugins are disabled. `NotFound` (exit code 3) means the backend is routable but the subject id does not exist.
-- Daemon refuses to start: run `animus daemon preflight`; install missing subject plugins.
+- Daemon refuses to start: run `animus daemon preflight` and the fix it prints. `install-defaults` skips plugins that are already installed, so it does not repair an outdated one.
 - Unexpected state names: distinguish normalized Animus status from native backend status.
-- Missing body/title update support in CLI: use a backend-specific plugin method if exposed.
+- Fields beyond title, body, status, priority, labels, and `data`: use a backend-specific plugin method if exposed.
 - Requirements no longer list: use `animus subject list --kind requirement`, not `animus requirements list`.

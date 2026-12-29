@@ -3,7 +3,7 @@ name: animus-configuration
 description: Locate and reason about Animus configuration sources, precedence, environment variables, secrets, daemon settings, plugin scope, and runtime state paths. Use when determining where a setting comes from or where state is stored; use animus-workflow-authoring for workflow design and animus-portal-operations for hosted Team mutations.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Configuration
@@ -39,7 +39,8 @@ for the section needed by the request:
 - Environment variables and compatibility aliases can override or supplement
   files. Inspect the process environment without printing secrets.
 - A successful config parse proves shape, not that the deployed plugin or
-  workflow runner enforces every field.
+  workflow runner enforces every field. `animus workflow config validate`
+  exits 0 even when the config is invalid; check `data.valid`.
 
 For remote placement and node-image overrides, use the
 [environment lifecycle reference](../animus-environment-operations/references/node-lifecycle-and-cleanup.md)

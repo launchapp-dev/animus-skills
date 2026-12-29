@@ -3,7 +3,7 @@ name: animus-agent-personas
 description: Choose and author Animus product-lifecycle agent personas such as product owner, architect, auditor, documentation writer, DevOps, and researcher. Use when defining role boundaries, prompts, or collaboration among specialist agents; use animus-model-operations for provider/model routing and animus-agent-operations for running agents.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Agent Personas — Beyond Code Delivery
@@ -150,9 +150,11 @@ devops:
                                    # provider CLI (claude --permission-mode;
                                    # codex -c approval_policy; gemini approval mode)
   approval_policy:                 # kernel inbox layer — its presence routes
-    auto_allow: ["cargo *", "git.commit"]   # escalations through
-    auto_deny: ["git.push*"]                # animus.agent.request_approval
-    default: ask                   # ask (human inbox) | allow | deny
+                                   # escalations through animus.agent.request_approval
+    # Patterns match the TOOL NAME, not the shell command inside it.
+    auto_allow: ["Read", "Grep", "Glob"]
+    auto_deny: ["WebFetch", "mcp__github__*"]
+    default: ask                   # ask (human inbox) | allow | deny | llm
   skills: ["deploy-checklist"]     # skills now actually apply to phases run by
                                    # this agent (prompt fragments, tool policy,
                                    # MCP servers, launch args/env)
@@ -161,6 +163,12 @@ devops:
     max_entries: 200               # FIFO cap, oldest trimmed on append
   capabilities: { memory: true }   # injects the animus.memory.* MCP tools
 ```
+
+> **Do not rely on `auto_deny` to block a shell command such as a push.** For a
+> claude permission prompt the matched name is `Bash`, so `git push*` never
+> matches, and with `default: allow` the push runs. Leave `Bash` out of
+> `auto_allow` and keep `default: ask` (or `llm`) to gate commands. See
+> [Agent Interactions](../animus-agent-interactions/SKILL.md).
 
 - `permission_mode` and `approval_policy` compose: the first governs whether
   the provider asks at all, the second governs what happens to asks that reach

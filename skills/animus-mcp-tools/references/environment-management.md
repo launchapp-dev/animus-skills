@@ -1,11 +1,12 @@
 # Environment management MCP contracts
 
-Audited against CLI v0.7.0-rc.52 and Railway environment plugin v0.4.33.
-Discover the connected schema before use. These dotted tools belong to the
-trusted management surface, not the actor-bound workflow allowlist or the
-public Portal's flat MCP catalogue.
+Audited against CLI v0.7.0-rc.55 and Railway environment plugin v0.4.33.
+Discover the connected schema before use. These dotted tools are on the
+default `animus mcp serve` (no `--management` needed), so `teardown` and `reap`
+are live destructive tools there. They are not in the actor-bound workflow
+allowlist or the public Portal's flat MCP catalogue.
 
-| Tool | rc.52 parameters |
+| Tool | rc.55 parameters |
 |---|---|
 | `animus.environment.list` | `environment?`, `project_root?` |
 | `animus.environment.get` | `id`, `environment?`, `project_root?` |

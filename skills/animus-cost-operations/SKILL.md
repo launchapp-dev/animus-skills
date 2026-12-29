@@ -3,7 +3,7 @@ name: animus-cost-operations
 description: Inspect Animus token and USD spend, attribute cost to providers, models, runs, or phases, and operate workflow and fleet budget caps. Use for cost reports, `budget:` blocks, breach diagnosis, paused-for-budget workflows, or `animus cost` commands; use animus-model-operations for model readiness or routing unrelated to spend.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Cost Operations
@@ -66,8 +66,8 @@ views `animus.cost.summary.breakdown.v1`, `animus.cost.summary.task.v1`,
   figure).
 - Conversation attribution (v0.6.31): `animus queue enqueue` stamps
   `ANIMUS_CONVERSATION_ID` from its process environment into the dispatch
-  input, so provider spend from the resulting workflow run attributes to the
-  enqueuing chat conversation (`animus cost conversation <id>` picks it up).
+  input. `animus cost conversation <id>` reports only the chat's own messages;
+  use `animus cost workflow <WORKFLOW_RUN_ID>` for the run's spend.
 - Rate matching (v0.6.31) strips OpenRouter-style `<provider>/` prefixes
   before price-table lookup — e.g. `openai/gpt-5.5` matches the `gpt-5.5`
   rate and gets labeled-estimated costs instead of falling to `unknown`.
@@ -85,15 +85,18 @@ workflows:
     phases:
       - exploration:
           budget:
-            max_tokens: 100_000
+            max_tokens: 100000
             max_cost_usd: 1.00
             on_exceed: fail
       - implementation
     budget:
-      max_tokens: 1_000_000
+      max_tokens: 1000000
       max_cost_usd: 5.00
       on_exceed: pause
 ```
+
+Write token caps without underscores: YAML reads `100_000` as a string and the
+config does not compile.
 
 Fields: `max_tokens` (input + output + reasoning; cache reads/writes
 tracked but excluded), `max_cost_usd` (cents precision), `on_exceed:
@@ -109,6 +112,22 @@ paused). Each newly crossed cap is acted on exactly once: `pause` pauses
 the workflow, `fail` fails the current phase terminally, `warn` records and
 notifies only.
 
+**Limits you must plan around (rc.55).** These caps are not a hard spend
+ceiling:
+
+- **Resuming with the cap unchanged leaves the run uncapped.** A cap acts once
+  per run. After a `pause`, raise the cap (or change `on_exceed`) before you
+  resume; otherwise that cap never stops the run again.
+- **Rework spend is undercounted.** Only the latest attempt of each phase is
+  counted, in the workflow total and therefore in the fleet daily cap and
+  `animus cost` reports too. Bound loops with a low `retry.max_attempts` on the
+  phase being reworked (default 3; the step-level `max_rework_attempts` has no
+  effect), and use the provider's own spend limit when a hard ceiling matters.
+
+While a run is over its cap, each `animus cost summary`, `workflow`, `top` or
+`trends` call appends another breach record, which inflates `cost decisions` and
+the 24h breach count.
+
 ## Fleet daily cap (`animus daemon config --max-daily-usd`)
 
 Above per-workflow/per-phase `budget:` caps sits an optional fleet-wide
@@ -116,11 +135,13 @@ daily cap set with `animus daemon config --max-daily-usd <USD>`
 (hot-reloaded by the running daemon). It is a **rolling-24h** ceiling on
 total fleet spend: when crossed, the daemon latches `dispatch_paused` and
 stops dispatching new work; it auto-resumes once the rolling-24h spend
-falls back under the cap. On 0.6.x local installs the latch surfaces in
-`animus daemon health` under the `budget_enforcement` section
-(`daily_cap.dispatch_paused` / `daily_cap.exceeded`). The top-level
-`dispatch_paused` / `daily_cap_exceeded` flags and the
-Healthy → Degraded flip while latched are v0.7-rc/portal only.
+falls back under the cap. While latched, `animus daemon health` flips Healthy →
+Degraded and reports `dispatch_paused` / `daily_cap_exceeded` (v0.7+), with
+detail under `budget_enforcement.daily_cap`; `healthy` stays `true`.
+
+The cap can also be set in workflow YAML as
+`daemon.budget.max_cost_usd_per_day`. The `daemon config` value wins, and
+`--max-daily-usd 0` means "no cap" even when the YAML sets one.
 
 ## Breach visibility
 
@@ -156,8 +177,8 @@ notifier event per breach (subscribe via `notification_config`
 
 `ANIMUS_DAEMON_DISABLE_BUDGET_ENFORCEMENT=1` (daemon restart required)
 skips the enforcement leg: no rescan, no auto-pause/fail, no
-`workflow-budget-breach` events. The sweep still records
-`{enabled: false, last_sweep_at}` so `daemon health` / `status` show the
+`workflow-budget-breach` events, and no dispatch pause from the fleet daily cap.
+The sweep still records `{enabled: false, last_sweep_at}` so `daemon health` / `status` show the
 leg as disabled.
 
 ## Runbook: cap → breach → diagnose → resume
@@ -175,7 +196,7 @@ animus cost decisions --since 24h              # the breach record
 animus cost workflow wf-... --by phase
 animus cost workflow wf-... --by model
 
-# 4. Resume (clears the annotation) or raise the cap in YAML first
+# 4. Raise the cap in YAML FIRST, then resume (an unchanged cap never fires again)
 animus workflow resume --id wf-...
 ```
 
@@ -184,20 +205,16 @@ animus workflow resume --id wf-...
 On the local serve surface:
 
 - `animus.cost.decisions` (`since`, `project_root`) — recorded budget-cap
-  breaches; works offline. The only cost/budget tool registered on 0.6.x
-  local installs.
+  breaches; works offline.
 - `animus.budget.get` (`project_root`) — fleet daily cap, rolling-24h spend,
   remaining headroom, exceeded/dispatch-paused flags, and every configured
-  per-workflow/per-phase cap; works offline. (v0.7-rc/portal only — not on
-  0.6.x local installs.)
+  per-workflow/per-phase cap; works offline. (v0.7+)
 - `animus.budget.set` (`max_daily_usd`, `clear`, `project_root`) — set or
   clear the fleet daily cap (wraps `daemon config --max-daily-usd`;
-  hot-reloaded). (v0.7-rc/portal only — not on 0.6.x local installs; the
-  0.6.x equivalent is the CLI `animus daemon config --max-daily-usd`.)
+  hot-reloaded). (v0.7+)
 
-The portal additionally exposes `cost_summary` (flat-named) on its own MCP
-surface. On the rc/portal line a latched fleet-cap breach flips daemon
-health to Degraded with `dispatch_paused` / `daily_cap_exceeded`.
+The Portal additionally exposes `cost_summary` (flat-named) on its own MCP
+surface.
 
 ## Remote infrastructure costs
 

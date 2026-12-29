@@ -3,7 +3,7 @@ name: animus-getting-started
 description: Guide a new user through installing Animus, initializing a project, creating a first subject, and running a first workflow while explaining core concepts. Use for onboarding or a first successful run; use animus-setup for concise setup execution and animus-bootstrap for a full project operating model.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.50"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Getting Started with Animus
@@ -60,9 +60,10 @@ git clone <repo> && cd <repo>
 animus install        # resolves animus.toml → .animus/plugins.lock, installs plugins + packs
 ```
 
-`animus install --locked` (CI/Docker) reproduces the committed lock exactly.
-It also syncs `.env` into the encrypted secret store and warns about keys
-declared in `.env.example` but unset.
+`animus install --locked` (CI/Docker) reproduces the committed lock exactly
+and fails if the lock and `animus.toml` name different plugins. It also syncs
+`.env` into the encrypted secret store and warns about keys declared in
+`.env.example` but unset.
 
 ## Install Default Plugins (fresh machine, no manifest yet)
 
@@ -78,8 +79,16 @@ animus plugin install-defaults
 animus daemon preflight
 ```
 
+Preflight also fails (exit 2, with a `reason`) when an installed queue or
+workflow runner is too old for the fenced leases the 0.7 daemon needs.
+`install-defaults` and `--auto-install` skip installed plugins, so run the
+printed fix, e.g.
+`animus plugin install launchapp-dev/animus-queue-default@v0.4.0 --force`.
+(CLI 0.6.x stays on queue v0.3.3.)
+
 Add `--include-recommended` for the recommended extras (more providers, the
 web UI, GraphQL transport — needed for `animus web serve` / `animus web open`).
+The dashboards answer only loopback `Host`/`Origin` headers (403 otherwise).
 `--flavor <name>` installs a different flavor manifest. API keys belong in the
 OS keychain: `animus secret set <KEY>` (preferred over env vars; `${VAR}`
 interpolation in workflow YAML also checks the keychain).
@@ -88,48 +97,77 @@ For team repos, declare the plugin/pack set in a committed `animus.toml`
 (scaffolded by `animus init`; edited via `animus add` / `animus remove`) and
 commit `.animus/plugins.lock` — teammates then just run `animus install`.
 The lock is the source of truth; `.animus/plugins.yaml` is a derived
-projection (never hand-edit or rely on it). Binaries stay gitignored under
-`<project>/.animus/plugins/`.
+projection (never hand-edit or rely on it). Plain `animus install` and
+`animus add` put binaries in the global `~/.animus/plugins/`; only
+`animus install --locked` (with a project lock) and
+`animus plugin install --project` write the gitignored
+`<project>/.animus/plugins/`. Daemon plugin discovery skips that directory, so
+to use project binaries start the daemon with
+`ANIMUS_PLUGIN_PATH="$PWD/.animus/plugins"`.
 
 ## Initialize a Project
 
 ```bash
 cd /path/to/your/project
-animus init --walkthrough
+animus init --walkthrough --no-install --no-packs
+# delete animus.task, animus.requirement and animus.review from [packs] in animus.toml
+animus install
 ```
 
-`animus init` now reaches a runnable state: the walkthrough detects installed
-CLIs, installs default plugins, offers to install the recommended workflow
-packs (`animus.core-skills`, `animus.task`, `animus.requirement`,
-`animus.review`; default yes), suggests migrating API keys found in env vars
-to the keychain (`animus secret set <KEY>`; never stored silently), and prints
-the first runnable workflow command. When more than the bundled `default`
-flavor is discoverable, the walkthrough offers an interactive flavor picker
-(TTY-only; non-interactive runs keep `default`).
+The walkthrough detects installed CLIs and suggests migrating API keys found in
+env vars to the keychain (`animus secret set <KEY>`; never stored silently).
+`--no-install` leaves the plugins to `animus install`, which keeps the lock in
+step with `animus.toml`; without it the walkthrough runs
+`plugin install-defaults`, whose set differs from the starter manifest.
+
+**The recommended packs need project definitions.** `animus.task`,
+`animus.requirement` and `animus.review` reference phases `requirements`,
+`implementation`, `ux-research`, `wireframe` and `mockup-review` plus an agent
+`swe`. Until your workflow YAML defines all of them, the whole config is
+invalid. `--no-packs` skips installing them now, but `init` still lists them in
+`animus.toml`, so remove those three lines before `animus install`. If they are
+already installed (packs are machine-wide), disable them for this project:
+
+```bash
+for pack in animus.review animus.requirement animus.task; do
+  animus pack pin --pack-id "$pack" --disable
+done
+```
+
+In rc.55 the run command that a pack-enabled walkthrough prints still uses the
+removed `--task-id` flag; pass `--subject-id task:TASK-001` instead.
+
+When more than the bundled `default` flavor is discoverable, the walkthrough
+offers an interactive flavor picker (TTY-only; non-interactive and
+`--no-install` runs keep `default`).
 
 For non-interactive automation:
 
 ```bash
-animus init --walkthrough --non-interactive --no-install --install-packs
+animus init --walkthrough --non-interactive --no-install --no-packs
 ```
 
-Use `--no-packs` to skip the pack install entirely (takes precedence over
-`--install-packs`).
+`--no-packs` takes precedence over `--install-packs`.
 
 This creates or updates the project manifest and `.animus/` files:
 
 - `animus.toml` — the committed project manifest (`[project]` kernel version,
   `[plugins]`, `[packs]`); resolved by `animus install`
 - `.env.example` and a merge-safe project `.gitignore`
-- `.animus/config.json` — self-update config only (daemon runtime settings
-  live in the scoped `daemon/pm-config.json`, managed via `animus daemon config`)
+- `.animus/config.json` — project CLI settings such as `default_subject_kind`
+  and `auto_update`, created on first use (daemon runtime settings live in
+  the scoped `daemon/pm-config.json`, managed via `animus daemon config`)
 
-Since v0.6.4 `animus init` does NOT scaffold workflow YAML (the old scaffold
-flag is a deprecated no-op) — a fresh project becomes functional through the
-recommended pack install (`animus.task` et al. supply the default workflows).
-You author `.animus/workflows.yaml` / `.animus/workflows/*.yaml` yourself when
-you need project-local workflow definitions. Other author-written files that
-live alongside it:
+`animus init` does NOT scaffold workflow YAML. Author `.animus/workflows.yaml`
+or `.animus/workflows/*.yaml` yourself, starting from the
+[minimal workflow](../animus-setup/SKILL.md#minimal-workflow), then check it.
+`validate` exits 0 even when the config is invalid, so gate on the payload:
+
+```bash
+animus --json workflow config validate | jq -e '.data.valid'
+```
+
+Other author-written files that live alongside it:
 
 - `.animus/skills/<name>/SKILL.md` — optional project-scoped skills
 - `.animus/plugins/<pack-id>/` — optional project pack overrides
@@ -197,9 +235,9 @@ pending items land in the `animus agent interactions` inbox
 
 Queue entries tell the daemon what subject to dispatch next. An enqueue
 nudges the daemon, so dispatch is effectively immediate. The daemon is
-queue-only: explicit `animus queue enqueue` entries and cron `schedules:`
-are the only dispatch triggers — it never scans the backend for Ready
-subjects. A `ready` status makes a subject eligible to enqueue, not
+queue-only: explicit `animus queue enqueue` entries, cron `schedules:` and
+event `triggers:` are the only dispatch sources — it never scans the backend
+for Ready subjects. A `ready` status makes a subject eligible to enqueue, not
 something the daemon auto-runs on its own.
 
 ```bash
@@ -208,13 +246,13 @@ animus queue list
 animus queue stats
 ```
 
-(`--subject-id` (v0.6.29+) is the universal dispatch selector — qualified
-`kind:ID` for any subject kind, or a bare id resolved by the router. Current
-0.6.x also still accepts `--task-id` / `--requirement-id`; v0.7-rc/portal
-removes those kind-specific flags and requires the subject form. Prefer
-`--subject-id` so commands work on both lines.)
+(`--subject-id` is the universal dispatch selector — qualified `kind:ID` for
+any subject kind, or a bare id resolved by the router. v0.7 removed
+`--task-id` / `--requirement-id`.)
 
 ## First Workflow
+
+This needs a valid workflow config (see Initialize a Project).
 
 ```bash
 # Create a ready task subject (note the id it returns)
@@ -267,7 +305,7 @@ your-project/
 │   │   └── custom.yaml
 │   ├── skills/
 │   │   └── <skill-name>/SKILL.md
-│   ├── plugins/                  # pack overrides + project-scoped plugin binaries (gitignored)
+│   ├── plugins/                  # pack overrides + `--locked` / `--project` plugin binaries (gitignored)
 │   ├── plugins.lock              # committed lockfile — SOURCE OF TRUTH for the plugin set (schema 2.0, per-platform integrity)
 │   ├── plugins.yaml              # derived projection of the lock (regenerated; never hand-edit)
 │   └── plugin-scope.yaml         # optional plugin scope + active_flavor

@@ -30,9 +30,11 @@ preflight -> implement -> deterministic checks -> review/evals
 - After review, run a final read-only gate that requires the current clean
   HEAD/tree to equal the recorded tested and reviewed head. Put no write-capable
   phase after that gate and before publication.
-- On the current portal prefer runner-owned explicit publication. On runners
-  without that contract, use explicit least-privilege publish and verify
-  phases. Never merge on failing, pending, or stale-head checks.
+- Prefer runner-owned explicit publication where `workflow config get` shows the
+  `publication` block and the runner is 0.4.74 (the current portal). The default
+  local YAML source drops that block; there, use explicit least-privilege
+  publish and verify phases. Never merge on failing, pending, or stale-head
+  checks.
 - Treat `pending_ci`, `stale_head`, auth denial, and unknown remote result as
   non-publication outcomes. Retain recovery state.
 

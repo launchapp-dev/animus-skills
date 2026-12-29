@@ -3,7 +3,7 @@ name: animus-daemon-operations
 description: Start, stop, restart, pause, resume, and size the Animus daemon, including preflight and immediate health checks. Use when changing daemon lifecycle or scheduler capacity; use animus-observability for evidence gathering and animus-troubleshooting when the cause spans providers, queues, workflows, or state.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Animus Daemon Operations
@@ -41,7 +41,8 @@ known failure modes. Use only the relevant section.
 - Never delete a PID/lock merely because it is old-looking; verify process
   identity and project scope first.
 - Size concurrency against provider capacity, environment-node supply, and
-  downstream rate limits—not CPU count alone.
+  downstream rate limits—not CPU count alone. Queued work runs at most five
+  workflows at once in 0.7, whatever `pool_size` says.
 - Prefer structured observe/events/log surfaces over repeated ad-hoc polling.
 - A restart can adopt a recoverable remote lease; it does not prove every node
   was deleted. Correlate the run, checkpoint/lease, provider service, and

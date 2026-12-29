@@ -22,9 +22,10 @@ as though it were a polling loop.
    understood by the downstream system and records an effect receipt.
 
 Reusing a dispatch key with the same effective request replays the canonical
-receipt; changed content conflicts. An unkeyed producer retry creates another
-entry. Actor-bound detached launch additionally binds user, tenant, workflow,
-input, and variables.
+receipt; changed content conflicts. Without a key, the default queue returns the
+existing entry (`enqueued: false`) while the subject is still queued or running,
+and creates a new one after it finishes. Actor-bound detached launch
+additionally binds user, tenant, workflow, input, and variables.
 
 The portal MCP wrapper is narrower than the core CLI: current
 `queue_enqueue` accepts exactly a `subjectId` or a title plus a few scheduling
@@ -73,7 +74,8 @@ Use secret references such as `${secret.NAME}`; never embed credentials in
 workflow YAML, scripts, or directives. Review stdio commands and HTTP targets
 as code-execution/network trust boundaries.
 
-Command programs also require the daemon's positive `tools_allowlist`.
+Every command `program` must be in the top-level `tools_allowlist`, which must be
+non-empty even with no command phases.
 Allowlisting an interpreter allows whatever reviewed script it executes, so
 keep durable scripts versioned/controlled and inputs constrained.
 

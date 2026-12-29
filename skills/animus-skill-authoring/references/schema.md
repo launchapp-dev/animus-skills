@@ -63,11 +63,11 @@ skills:
 |-------|------|:--------:|-------------|
 | `name` | string | Yes | Unique skill identifier |
 | `version` | string | No | Semver version |
-| `description` | string | Yes | What this skill does |
+| `description` | string | No | What this skill does (`animus skill create` requires it) |
 | `category` | string | No | One of `implementation`, `testing`, `review`, `research`, `documentation`, `operations`, `planning` |
 | `activation` | object | No | Which tools or models trigger this skill |
 | `prompt` | object | No | System prompt, prefix, suffix, directives |
-| `tool_policy` | object | No | Allow and deny glob patterns |
+| `tool_policy` | object | No | Allow and deny glob patterns; on workflow phases, replaces the agent profile's policy |
 | `model` | object | No | `preferred` and `fallback` model IDs — each is a single string, not a list. **Discouraged:** a skill-pinned model SILENTLY OVERRIDES the activating agent's model — and, when the pinned model implies a different provider, its tool. Skills should be model-agnostic; put model choice on the agent profile / phase runtime instead. v0.6.33+ surfaces a `warn_skill_pins_model` warning ("skills should be model-agnostic — move the model to the agent profile") on `animus skill info` / `skill list` and the skill MCP tools |
 | `mcp_servers` | list | No | MCP servers to activate |
 | `timeout_secs` | int | No | Agent timeout override |
@@ -83,7 +83,7 @@ skills:
 ```yaml
 prompt:
   system: |
-    Full system prompt override.
+    Longer instructions, appended to the agent's system prompt.
   prefix: |
     Prepended before the phase directive.
   suffix: |
@@ -92,7 +92,10 @@ prompt:
     - Individual rules merged into the prompt.
 ```
 
-Use `directives` for composable rules. Use `system` for a full override.
+Use `directives` for short composable rules and `system` for longer
+instructions. `system` does not replace the agent's system prompt;
+`adapters.<tool>.prompt_override` replaces this skill's own prompt fields for
+that tool.
 
 ## Tool policies
 
@@ -108,7 +111,14 @@ tool_policy:
     - "git.*"
 ```
 
-`deny` takes precedence over `allow`.
+`deny` takes precedence over `allow`. On workflow phases a skill's
+`tool_policy` replaces the agent profile's policy, and when several applied
+skills declare one the last wins; lists are never merged. Repeat the agent's
+`deny` entries in any skill that sets a policy, or the skill drops them.
+
+The policy is passed to the provider in the run's runtime contract. Do not rely
+on it as a security boundary.
+
 Use `subject.*` for task and requirement operations; the old `task.*` and
 `requirements.*` MCP families were removed from Animus.
 
@@ -137,8 +147,9 @@ This is a representative subset, not exhaustive — the source accepts more, inc
 Treat capabilities as **feature flags**, not permissions the skill requests and
 the host grants: on workflow phases the flags merge deterministically into the
 phase's capability set at load time — there is no negotiation or escalation
-prompt. An unknown capability key fails validation (a config error, not a
-denied request). Capabilities do not apply on ad-hoc runs (`agent run` /
+prompt. An unknown capability key in a `skills:` manifest makes Animus skip that
+entire file with a stderr warning, so every skill in it disappears; in a
+standalone `<name>.yaml` it is not reported. Capabilities do not apply on ad-hoc runs (`agent run` /
 `chat send`), which have no phase capability set to override.
 
 ## Adapters
@@ -147,7 +158,6 @@ denied request). Capabilities do not apply on ad-hoc runs (`agent run` /
 adapters:
   claude:
     model: claude-opus-4-8
-    extra_args: ["--no-stream"]
     mcp_servers: ["animus", "sequential-thinking"]
     prompt_override:
       suffix: "Use extended thinking for complex reviews."
@@ -178,9 +188,11 @@ actually selected tool/model.
 
 `activation.tools` and `adapters.<tool>` keys match the runtime tool id with a
 literal case-insensitive comparison. Workflow phases use canonical ids only
-(`claude`, `codex`, `gemini`, `opencode`, `oai`, `oai-agent` — the legacy
-`oai-runner` id canonicalizes to `oai-agent`), so a typo (`claud`),
-whitespace padding, or an alias (`open-code`) silently never matches there.
+(`claude`, `codex`, `gemini`, `opencode`, `oai-runner`), so a typo (`claud`),
+whitespace padding, or an alias (`open-code`, `oai`) silently never matches
+there. A phase with `tool: oai` runs as `oai-runner`, so declare `oai-runner`.
+For agents on `tool: oai-agent` declare `oai-agent`: it matches, although
+rc.55 warns that it "is not a built-in tool id".
 Such inert declarations surface as a non-fatal `warnings` array on
 `animus skill info`, `animus skill list`, and the `animus.skill.get` /
 `animus.skill.create` / `animus.skill.update` MCP tools — they warn, never
@@ -226,13 +238,13 @@ Five trust tiers, lowest to highest. When two sources define the same skill name
 
 There is no builtin tier embedded in the binary — bundled skills were extracted to packs (e.g. `animus.core-skills`) and load through the Installed tier.
 
-Agent-host skills (tiers 1–2) are **prompt-text-only**: the loader strips `tool_policy`, `extra_args`, `env`, `mcp_servers`, `adapters`, `codex_config_overrides`, `capabilities`, `model`, and `timeout_secs` at parse time, regardless of what the frontmatter declares. To use those structural fields, promote the skill with `animus skill install --path <dir>`, which converts it to the Installed tier with an integrity snapshot.
+Agent-host skills (tiers 1–2) are **prompt-text-only**: the loader strips `tool_policy`, `extra_args`, `env`, `mcp_servers`, `adapters`, `codex_config_overrides`, `capabilities`, `model`, and `timeout_secs` at parse time, regardless of what the frontmatter declares. To use those structural fields, copy the skill into the project with `animus skill install --path <dir>`. It lands in `.animus/skills/<name>/` as a **project** skill (highest precedence), with no registry entry, lock entry, or integrity snapshot.
 
 Within a single scope: files load in lexicographic path order, manifest (`skills:` map) entries apply first, standalone `<name>.yaml` files shadow manifest entries of the same name, and YAML definitions shadow markdown `SKILL.md` skills of the same name.
 
 ## Runtime application
 
-Every structural field is enforced on both execution paths (v0.5.14+):
+Structural fields are applied on both execution paths:
 
 - **Workflow phases** — the daemon resolves the union of `phases.<id>.skills` and the executing agent profile's `skills:` at dispatch time, stages the resolved definitions under the run's `skills/definitions` directory, and passes its path as `ANIMUS_PHASE_SKILLS_DIR`. Broker preparation can pass `skills_sync_dir` metadata; runner 0.4.74 whole-run sessions use the staged sync plan before `exec_session` ([source](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_session.rs#L1144)). Neither path proves every requested skill loaded: inspect sync diagnostics and applied/missing output. The former JSON spawn-environment payload was removed because large values could prevent process spawn. Skill-declared `mcp_servers` join the phase contract by name (resolved against workflow-YAML `mcp_servers:` or project config; unknown names warn and are skipped). Missing skill names warn loudly and record `missing` metadata — never a hard failure.
 - **Ad-hoc runs** (`animus agent run --skill`, `animus chat send --skill`) — `prompt.prefix`/`directives`/`suffix` wrap the outgoing prompt and `prompt.system` rides the session system prompt; `extra_args` and `codex_config_overrides` graft onto the runtime contract's `cli.launch` block; `env` rides the session request env (still gated by the provider plugin's `env_required` manifest); `model` and `timeout_secs` apply when no explicit `--model` / `--timeout-secs` is given. `capabilities` are workflow-phase-only.

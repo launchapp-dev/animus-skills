@@ -3,15 +3,15 @@ name: animus-environment-operations
 description: Operate Animus remote execution environments and ephemeral nodes, including routing, run leases, inspection, recovery, cleanup, and multi-repository configuration. Use for node lifecycle or environment routing work; use animus-project-history-git for ordinary local worktree inspection.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Execution environments
 
-Audited against CLI **v0.7.0-rc.52**, workflow-runner **v0.4.74**, and Railway
+Audited against CLI **v0.7.0-rc.55**, workflow-runner **v0.4.74**, and Railway
 environment plugin **v0.4.33**. Check the installed runtime and node image when
 operating another deployment; these are source baselines, not a claim about its
-live versions. This surface requires v0.7; it is absent from v0.6.x.
+live versions. This surface needs CLI 0.7+ (local and Portal).
 
 For hosted access and Portal-specific limitations, read
 [Portal remote nodes](../animus-portal-operations/references/remote-nodes.md).
@@ -33,7 +33,7 @@ Identify which path owns the node before reasoning about its leases or teardown:
   and controls cleanup, including retention required by publication.
 
 See the [runner's path selection](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/workflow_execute.rs#L486)
-and [broker registration](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-daemon-runtime/src/dispatch/process_manager.rs#L723).
+and [broker registration](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-daemon-runtime/src/dispatch/process_manager.rs#L723).
 
 ## Routing and repository configuration
 
@@ -56,7 +56,7 @@ workspaces:
 environment_routing:
   default: local
   rules:
-    - match: { kind: task }
+    - match: { kind: animus.task }   # exact match; custom kinds use the bare name
       environment: animus-environment-railway
 
 workflows:
@@ -66,18 +66,25 @@ workflows:
     phases: [checkout, implementation, test]
 ```
 
+The default local config source (`animus-config-yaml` v0.1.0) silently drops
+`environment`, `workspace`, `workspaces`, `environment_routing`, and
+`publication`, while `config validate` still passes. Confirm them with
+`animus --json workflow config get`; a missing field has no effect.
+`ANIMUS_ENVIRONMENT_EXEC` does not depend on them.
+
 These are configuration fields, not a guarantee of automatic checkout. Runner
 v0.4.74 prepares bare nodes on the audited workflow paths; use checkout command
 phases to clone the required repos and select their working directories. The
 subject's `custom.git_repo` also supplies the target repository for token scoping
-and workflow templates. Workspace declarations do not create local checkouts.
+and workflow templates. `workspace`/`workspaces` declarations are parsed but
+nothing consumes them.
 
-The broker and whole-run selection resolve at workflow scope without a phase or
-harness. Do not promise that a phase pin switches a shared node to another
-environment, or that a harness-only rule engages the broker. Once bound, a broker
+Every workflow run resolves one environment at workflow scope, without a phase or
+harness, so a phase `environment:` pin and harness-only rules have no effect on
+it. Once bound, a broker
 run rejects a different environment ID. Routing-rule `spec` handling also varies
 by path; inspect the actual prepare spec before relying on a resource/image
-override. Sources: [resolver](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/crates/orchestrator-config/src/workflow_config/environment_routing.rs#L27),
+override. Sources: [resolver](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/crates/orchestrator-config/src/workflow_config/environment_routing.rs#L27),
 [bare-node preparation](https://github.com/launchapp-dev/animus-workflow-runner-default/blob/v0.4.74/src/phase_environment.rs#L360).
 
 `ANIMUS_ENVIRONMENT_EXEC` unset **uses configured routing**; falsy values force
@@ -103,11 +110,12 @@ then falls back to the sole installed environment plugin even for an unrecognize
 explicit ID; multiple unmatched candidates fail. Inspect the returned
 `environment` field rather than assuming an alias identifies a separate substrate.
 
-CLI MCP names are `animus.environment.{list,get,teardown,reap}`. They are
-**management-only**: node operations lack actor/tenant partitioning and are removed
-from an actor-bound CLI MCP server. Do not infer equivalent Portal tools from these
-names; use live Portal discovery and its documented management path. Source:
-[CLI MCP contract](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.52/docs/reference/mcp-tools.md#L230).
+CLI MCP names are `animus.environment.{list,get,teardown,reap}`. They are on the
+default MCP server (no `--management` needed). Node operations lack actor/tenant
+partitioning, so an actor-bound `--actor-json` server omits them. Do not infer
+equivalent Portal tools from these names; use live Portal discovery and its
+documented management path. Source: [CLI MCP
+contract](https://github.com/launchapp-dev/animus-cli/blob/v0.7.0-rc.55/docs/reference/mcp-tools.md#L230).
 
 Default reap consults journal ownership and can remove healthy leftovers, not
 just dead nodes. `--all --force` bypasses that journal protection. Read the cleanup

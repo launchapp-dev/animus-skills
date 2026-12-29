@@ -3,7 +3,7 @@ name: animus-observability
 description: Gather and correlate Animus runtime evidence from status, health, metrics, structured streams, logs, run output, decisions, artifacts, plugin state, and trigger events. Use when determining what happened or whether the system is ready; use animus-daemon-operations to change daemon lifecycle and animus-troubleshooting to choose a repair.
 license: MIT
 metadata:
-  animus-version: "0.7.0-rc.52"
+  animus-version: "0.7.0-rc.55"
 ---
 
 # Observability
@@ -27,9 +27,9 @@ animus queue stats
   recent workflow failures to list (default 3; applies to human and `--json`
   output). It also shows a Budget section: enforcement state, active breach
   count, and the worst offender.
-- `animus daemon health` leads with a one-line verdict — `healthy: true`,
-  `healthy: true (paused)`, or `healthy: false` — then `runtime_paused`,
-  per-plugin supervisor state (restart counts, cooldown-until), and a
+- `animus daemon health` prints `status: <word>`, then a verdict —
+  `healthy: true`, `healthy: true (paused)`, or `healthy: false` — then
+  `runtime_paused`, per-plugin supervisor state (restart counts, cooldown-until), and a
   `budget_enforcement: {enabled, last_sweep_at}` line with a 24h breach
   rollup.
 - `animus daemon observe` is the observability front-door: bare prints a
@@ -41,6 +41,10 @@ If the daemon cannot start, run:
 animus daemon preflight
 animus install   # with a committed animus.toml; else: animus plugin install-defaults --flavor default --yes
 ```
+
+If a role is reported with a `reason`, the plugin is installed but unsuitable,
+and both install commands skip it. Run the `--force` command that preflight
+prints.
 
 ## Observe Front-Door
 
@@ -112,8 +116,8 @@ animus events tail --workflow-id wf-abc --since 5m --json
 
 Subscribes to `workflow/events` and renders `phase_started`,
 `phase_completed`, `workflow_completed`, `workflow_failed`. A `--workflow-id`
-stream terminates naturally when that workflow completes or fails; otherwise
-it follows until Ctrl-C. `--since` is a client-side rewind filter (the daemon
+stream closes only on `workflow_completed` or `workflow_failed`, so bound the
+wait in scripts; otherwise it follows until Ctrl-C. `--since` is a client-side rewind filter (the daemon
 does not buffer history).
 
 ## Logs
@@ -124,7 +128,7 @@ animus logs tail --plugin animus-provider-codex --level debug --since 15m
 ```
 
 `animus logs tail` reads the active `log_storage_backend` plugin. When none is
-installed, it falls back to the in-tree `events.jsonl` log. Set
+installed, or the daemon is down, it reads the in-tree `events.jsonl` log. Set
 `ANIMUS_DAEMON_DISABLE_LOG_STORAGE_PLUGIN=1` only to force that fallback.
 
 MCP: `animus.logs.tail`.
@@ -134,22 +138,25 @@ MCP: `animus.logs.tail`.
 ```bash
 animus output read --run-id <run-id>
 animus output read --workflow-id <workflow-id>     # resolves the latest run
+animus output read --workflow-id <workflow-id> --phase implement   # one phase's transcript
 animus output decisions --run-id <run-id>
 animus output decisions --workflow-id <workflow-id>
 animus output monitor --run-id <run-id>
-animus output monitor --run-id <run-id> --task-id TASK-001 --phase-id implement
 animus output jsonl --run-id <run-id>
 animus output jsonl --run-id <run-id> --entries
 animus output phase-outputs --workflow-id <workflow-id>
 animus output phase-outputs --workflow-id <workflow-id> --phase-id test
 animus output artifacts --execution-id <execution-id>
-animus output download --execution-id <execution-id> --artifact-id <artifact-id>
+animus output download --execution-id <execution-id> --artifact-id <artifact-id>   # JSON with a bytes array; writes no file
 animus output cli --run-id <run-id>
 ```
 
 - `output read` replaced `output run` (alias removed). Both `output read` and
   `output decisions` accept `--run-id` or `--workflow-id` (latest run for that
   workflow; clear error when none or ambiguous).
+- `output monitor` is a one-shot snapshot; for live output use
+  `animus daemon stream --run <run-id> --pretty`. Standard run events carry no
+  `task_id` or `phase_id`, so its `--task-id` / `--phase-id` filters drop them.
 - `output decisions` reads the per-run LLM decision log
   (`runs/<run_id>/decisions.jsonl`: session header, prompts, tool
   calls/results, errors). Distinct from `animus workflow decisions`, which
@@ -199,8 +206,9 @@ animus doctor --fix
 - `animus plugin status` shows per-plugin runtime status (pid, state, last
   RPC, restart count, last error) plus supervisor fields
   (`disabled_by_supervisor`, `cooldown_until`), a `providers` array with
-  per-provider install state, and the rolled-up `provider_plugins_healthy`
-  boolean (absorbed from the removed `animus runner health`).
+  per-provider install state, and `provider_plugins_healthy`, which only means
+  that at least one provider binary is installed. For real health, read each
+  provider's state and last error and run `animus plugin ping --name <provider>`.
 - `animus doctor --fix` absorbed orphaned-CLI-process detection: it prunes
   stale cli-tracker entries for exited processes; live tracked PIDs get a
   manual `kill` suggestion.
@@ -241,7 +249,20 @@ does not require a provisioning or destructive canary.
 animus plugin install-defaults --include-transports
 animus web serve --open
 animus web open --path /runs
-animus web open --url http://127.0.0.1:3100
+animus web open --url http://127.0.0.1:8082
+```
+
+`web serve`, and `web open` without `--url`, run in the foreground until
+Ctrl-C. Default ports: HTTP 8080, GraphQL 8081, web UI 8082. All three answer
+only loopback `Host`/`Origin` values (403 otherwise).
+
+`install-defaults` skips transports that are already installed, and old ones
+serve a dashboard whose API calls fail. Replace them:
+
+```bash
+animus plugin install animus-ecosystem/animus-transport-http@v0.2.4 --force
+animus plugin install animus-ecosystem/animus-transport-graphql@v0.2.4 --force
+animus plugin install launchapp-dev/animus-web-ui@v0.1.3 --force
 ```
 
 There is no in-tree web server after the transport/UI plugin extraction.
@@ -259,13 +280,13 @@ on the next scheduler pass.
 
 ## Exit Codes
 
-`subject`, `cost`, `events`, and `plugin` commands use typed exit codes:
-invalid input exits 2, not-found 3, conflict 4, unavailable (missing plugin / network) 5.
-Scripts matching on exit 1 for these cases must update.
+All commands use typed exit codes: internal error 1, invalid input 2, not-found
+3, conflict 4, unavailable (daemon down / missing plugin / network) 5.
+`animus doctor` exits 5 while any check still fails.
+`animus workflow config validate` exits 0 even when the config is invalid; gate
+on `animus --json workflow config validate | jq -e '.data.valid'`.
 
-## Trigger-Event Subjects (portal, v0.7)
-
-Portal deployments only — not on local 0.6.x installs.
+## Trigger-Event Subjects (Portal only)
 
 Every trigger delivery — schedules, `triggers:` blocks, webhooks — writes a
 `trigger_event` subject (status `done`, delivery metadata in the `custom`
